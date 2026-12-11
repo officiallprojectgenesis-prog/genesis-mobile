@@ -14,6 +14,9 @@ public:
     ~QuicGameClient();
     // Zero during the handshake, positive when authenticated, negative on failure.
     int Status(std::string& error) const;
+    // 1 with a message, 0 when empty, negative when closed. Returns 2 with *kind and *bits
+    // set when the next message (up to 64 MiB) needs a larger buffer; poll again with
+    // at least (bits + 7) / 8 bytes to receive it.
     int Poll(uint8_t* kind, uint32_t* bits, uint8_t* payload, int capacity);
     bool Send(uint8_t kind, uint32_t bits, const uint8_t* payload, uint8_t mode, uint8_t channel);
 private:

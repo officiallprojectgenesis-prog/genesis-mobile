@@ -956,6 +956,14 @@ void RakNetWrapper::DoPulse() {
             for (int i = 0; i < 48; ++i) {
                 uint32_t bits = 0;
                 int result = pImpl_->quic->Poll(packet.data(), &bits, packet.data()+1, packet.size()-1);
+                if (result == 2) {
+                    // A reassembled reliable message (large map, resource data) exceeds the buffer.
+                    const size_t needed = 1 + (static_cast<size_t>(bits) + 7) / 8;
+                    if (needed > 1 + (size_t{64} << 20)) { error = "QUIC message too large"; break; }
+                    packet.resize(needed);
+                    result = pImpl_->quic->Poll(packet.data(), &bits, packet.data()+1, packet.size()-1);
+                    if (result == 2) { error = "QUIC message size changed"; break; }
+                }
                 if (result == 0) return;
                 if (result < 0) { error = "QUIC connection closed"; break; }
                 const size_t size = 1 + (bits + 7) / 8;
@@ -963,6 +971,10 @@ void RakNetWrapper::DoPulse() {
                 if (packet[0] > UINT8_MAX - user) { error = "Invalid QUIC game packet"; break; }
                 NoteUsage(true, packet[0] + user, size);
                 if (pImpl_->packetHandler) pImpl_->packetHandler(user, packet.data(), size, bits + 8);
+                if (packet.size() > 1 + (256 << 10)) {
+                    packet.resize(1 + (256 << 10));
+                    packet.shrink_to_fit();
+                }
             }
             if (error.empty()) return;
         }

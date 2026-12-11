@@ -155,7 +155,8 @@ std::unique_ptr<QuicGameClient> QuicGameClient::Connect(JNIEnv* env, jobject act
         vm->DetachCurrentThread();
         if (conn->handle) {
             std::thread([conn] {
-                std::vector<uint8_t> buffer(256u << 10);
+                constexpr size_t kFrameBuffer = 256u << 10, kMaxMessage = 64u << 20;
+                std::vector<uint8_t> buffer(kFrameBuffer);
                 while (!conn->stop.load()) {
                     bool full;
                     {
@@ -165,7 +166,18 @@ std::unique_ptr<QuicGameClient> QuicGameClient::Connect(JNIEnv* env, jobject act
                     if (!full) {
                         uint8_t kind = 0;
                         uint32_t bits = 0;
-                        const int result = NeonGamePoll(conn->handle, &kind, &bits, buffer.data(), static_cast<int>(buffer.size()));
+                        int result = NeonGamePollEx(conn->handle, &kind, &bits, buffer.data(), static_cast<int>(buffer.size()));
+                        if (result == 2) {
+                            // The server fragments reliable messages over 256 KiB (NGP2) and
+                            // PollEx reports the reassembled size instead of closing.
+                            const size_t needed = (static_cast<size_t>(bits) + 7) / 8;
+                            result = needed > kMaxMessage ? -1 : 0;
+                            if (result == 0) {
+                                buffer.resize(needed);
+                                result = NeonGamePollEx(conn->handle, &kind, &bits, buffer.data(), static_cast<int>(buffer.size()));
+                                if (result == 2) result = -1;
+                            }
+                        }
                         if (result > 0) {
                             Connection::Frame frame;
                             frame.kind = kind;
@@ -174,6 +186,10 @@ std::unique_ptr<QuicGameClient> QuicGameClient::Connect(JNIEnv* env, jobject act
                             std::lock_guard<std::mutex> guard(conn->lock);
                             conn->queuedBytes += frame.payload.size();
                             conn->frames.push_back(std::move(frame));
+                            if (buffer.size() > kFrameBuffer) {
+                                buffer.resize(kFrameBuffer);
+                                buffer.shrink_to_fit();
+                            }
                             continue;
                         }
                         if (result < 0) {
@@ -202,9 +218,9 @@ int QuicGameClient::Poll(uint8_t* kind, uint32_t* bits, uint8_t* payload, int ca
     std::lock_guard<std::mutex> guard(connection->lock);
     if (connection->frames.empty()) return connection->closed ? -1 : 0;
     auto& frame = connection->frames.front();
-    if (static_cast<int>(frame.payload.size()) > capacity) return -1;
     *kind = frame.kind;
     *bits = frame.bits;
+    if (static_cast<int>(frame.payload.size()) > capacity) return 2;
     std::copy(frame.payload.begin(), frame.payload.end(), payload);
     connection->queuedBytes -= frame.payload.size();
     connection->frames.pop_front();
