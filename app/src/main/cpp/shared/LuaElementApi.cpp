@@ -933,6 +933,12 @@ bool ClientDescendantOf(uint32_t id,uint32_t ancestor) {
     return false;
 }
 bool DestroyClientElement(uint32_t id) { return DestroyNode(id); }
+
+uint32_t ClientElementParent(uint32_t id) {
+    if (GuiIsElement(id)) return GuiEventParent(id);
+    Node* node = Find(id);
+    return node ? node->parent : 0;
+}
 void SetClientElementDestroyable(uint32_t id, bool can) {
     if (Node* node = Find(id)) node->canDestroy = can;
 }

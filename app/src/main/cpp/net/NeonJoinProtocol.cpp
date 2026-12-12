@@ -485,14 +485,25 @@ struct NeonJoinClient::Impl {
     // CClientGame::UpdatePlayerWeapons (1900-1969): send the slot reliably
     // before the unreliable packets whose weapon type the server validates against it.
     void SendWeaponSwitch(const PlayerWeaponSync::LocalWeapon& weapon) {
-        if (!weapon.valid || weapon.slot == lastWeaponSlot || WorldRPG::Game::LocalPlacementPending()) return;
+        // CClientGame::UpdatePlayerWeapons (CClientGame.cpp:1900-1968): null GetWeapon() still
+        // writes slot 0 (unarmed). Do not skip when the sample is invalid after leaving a gun slot.
+        if (WorldRPG::Game::LocalPlacementPending()) return;
+        PlayerWeaponSync::LocalWeapon send = weapon;
+        if (!send.valid) {
+            if (lastWeaponSlot == 0) return;
+            send.valid = true;
+            send.slot = 0;
+            send.type = 0;
+        } else if (send.slot == lastWeaponSlot) {
+            return;
+        }
         const bool emptiedPrevious = (lastWeaponSlot == 7 || lastWeaponSlot == 8 || lastWeaponSlot == 9) &&
-            weapon.totalBySlot[lastWeaponSlot] == 0;
+            send.totalBySlot[lastWeaponSlot] == 0;
         BitStreamWriter w;
         w.Write(static_cast<uint8_t>(NeonPacketID::RPC));
         w.Write(static_cast<uint8_t>(NeonServerRPC::PLAYER_WEAPON));
-        PlayerWeaponSync::WriteSwitch(w, weapon, emptiedPrevious);
-        if (SendUpe(w)) lastWeaponSlot = weapon.slot;
+        PlayerWeaponSync::WriteSwitch(w, send, emptiedPrevious);
+        if (SendUpe(w)) lastWeaponSlot = send.slot;
     }
 
     static uint8_t WeaponButtons(const WorldRPG::Game::OnFootKeys& foot, const PlayerWeaponSync::LocalWeapon& weapon) {
@@ -663,15 +674,22 @@ struct NeonJoinClient::Impl {
         // m_bPedWalk (0x80) is the PC walk key in GetCurrentControllerState. A touch phone has no walk key (slow walking
         // is a small stick), so the bit stays clear. It used to be set for any speed up to 0.16, which made desktop
         // observers play the walk cycle while the phone player ran (device 2026-11-14).
-        uint32_t syncFlags = (moving || releaseVelocity) ? 0x0402u : 0x0002u;
+        // SPlayerPuresyncFlags (SyncStructures.h:607-635), 15 bits.
         const auto localPres = WorldRPG::PedQueries::ReadPresentation(ServerWorld::LocalPlayer());
+        const bool onGround = localPres.hasOnGround ? localPres.onGround : true;
+        const bool hasContact = localPres.contactElement != 0 && localPres.contactElement != 0xFFFFFFFFu;
+        uint32_t syncFlags = 0;
         if (localPres.inWater) syncFlags |= 0x0001u;
+        if (onGround) syncFlags |= 0x0002u;
         if (localPres.hasJetpack && localPres.jetpack) syncFlags |= 0x0004u;
         if (foot.duck) syncFlags |= 0x0008u;
+        // bWearsGoogles (0x10) / bStealthAiming (0x800) / animInterrupted / hangingDuringClimb: no native sample yet.
+        if (hasContact) syncFlags |= 0x0020u;
         if (localPres.choking) syncFlags |= 0x0040u;
         if (localWeapon.aim.akimboUp) syncFlags |= 0x0080u;
         if (localPres.onFire) syncFlags |= 0x0100u;
         if (localWeapon.valid) syncFlags |= PlayerWeaponSync::kHasWeapon;
+        if (moving || releaseVelocity) syncFlags |= 0x0400u;  // bSyncingVelocity
         if (localWeapon.reloading) syncFlags |= PlayerWeaponSync::kReloading;
         BitStreamWriter w;
         w.Write(static_cast<uint8_t>(32));          // PLAYER_PURESYNC
@@ -682,7 +700,7 @@ struct NeonJoinClient::Impl {
             loggedContext = true;
             JOIN_LOGI("DIAG PLAYER_PURESYNC skipped at bitstream 0x0030: "
                       "SNativeTaskLocomotionSync (NativeTaskLocomotionPresentation 0x3C). "
-                      "Contact-relative position and some SPlayerPuresyncFlags still hardcoded. "
+                      "bWearsGoogles / bStealthAiming / animInterrupted / hangingDuringClimb still hardcoded. "
                       "WriteCameraOrientation uses CopyCameraViewMatrix when available.");
         }
         w.Write(ServerWorld::SyncTimeContext(ServerWorld::LocalPlayer()));
@@ -691,11 +709,22 @@ struct NeonJoinClient::Impl {
         low(w, 0, 1);                               // no analog cross
         w.Write(static_cast<uint8_t>(stickX));
         w.Write(static_cast<uint8_t>(stickY));
-        low(w, syncFlags, 15);                      // ground, duck, velocity while moving
-        fixed24(w, x);
-        fixed24(w, y);
+        low(w, syncFlags, 15);                      // SPlayerPuresyncFlags
+        if (hasContact) WriteFieldLsb(w, localPres.contactElement & 0x1FFFFu, NEON_ELEMENT_ID_BITS);
+        // Contact-relative position when standing on another element (CNetAPI.cpp:866-885 inverse).
+        float writeX = x, writeY = y, writeZ = z;
+        if (hasContact) {
+            float cx = 0.f, cy = 0.f, cz = 0.f;
+            if (ServerWorld::ElementPose(localPres.contactElement, cx, cy, cz)) {
+                writeX = x - cx;
+                writeY = y - cy;
+                writeZ = z - cz;
+            }
+        }
+        fixed24(w, writeX);
+        fixed24(w, writeY);
         // SPositionSync::Write clamps Z to [-SYNC_POSITION_LIMIT+1, SYNC_POSITION_LIMIT-1].
-        float zOut = z;
+        float zOut = writeZ;
         if (zOut > 99999.f) zOut = 99999.f;
         if (zOut < -99999.f) zOut = -99999.f;
         w.Write(zOut);
@@ -963,9 +992,10 @@ struct NeonJoinClient::Impl {
             // HasSyncedAnim is not hooked, so the synced-animation transform lock (931-936) stays off
             // and ucFlags 0x80 stays clear.
             const bool lockSyncedAnimationTransform = false;
-            // The reads are not hooked, so these stay at the unset state. A later hook replaces the constants.
-            const bool onFire = false;       // CPedSA::IsOnFire (pFireOnPed)
-            const bool inWater = false;      // CPedSA::IsInWater (TASK_COMPLEX_IN_WATER)
+            // Presentation flags from PED_SYNC / keysync observers; reloading and camera still unhooked.
+            const auto pedPres = WorldRPG::PedQueries::ReadPresentation(ped.id);
+            const bool onFire = pedPres.onFire;
+            const bool inWater = pedPres.inWater;
             const bool reloading = false;    // CClientPed::IsReloadingWeapon
             const float camera = 0.f;        // CClientPed::GetCameraRotation
             uint8_t ucFlags = 0;
@@ -1248,19 +1278,54 @@ struct NeonJoinClient::Impl {
             if (ev.entered) {
                 WriteFieldLsb(w, 0, 4);  // action VEHICLE_REQUEST_IN = 0 (CClientGame.h:174)
                 WriteFieldLsb(w, ev.seat, 4);
-                WriteFieldLsb(w, 0, 1);  // isOnWater false
+                const bool onWater = WorldRPG::PedQueries::ReadPresentation(info.localPlayerId).inWater;
+                WriteFieldLsb(w, onWater ? 1u : 0u, 1);
                 WriteFieldLsb(w, std::min<unsigned>(ev.seat, 3), 3);
             } else {
-                WriteFieldLsb(w, 3, 4);  // action VEHICLE_REQUEST_OUT = 3 (CClientGame.h:177); no door bits
+                // WatchLocalVehicle only reports leave after the GTA body is out. Desktop
+                // ExitVehicle sends REQUEST_OUT before leaving; once the body is already out
+                // while the script seat remains, UpdateVehicleInOut sends FELL_OFF
+                // (CClientPed.cpp:10502-10534). REQUEST_OUT is not used on this path.
+                WriteFieldLsb(w, 8, 4);  // VEHICLE_NOTIFY_FELL_OFF
             }
             if (!SendUpe(w)) {
-                JOIN_LOGE("VehInOut: send %s failed veh=%u", ev.entered ? "request_in" : "request_out", ev.vehicleId);
+                JOIN_LOGE("VehInOut: send %s failed veh=%u",
+                          ev.entered ? "request_in" : "notify_fell_off", ev.vehicleId);
                 continue;
             }
-            SetVehicleInOutPending(ev.entered ? VehicleInOutPending::RequestIn : VehicleInOutPending::RequestOut);
-            g_inOutVehicle = ev.vehicleId;
-            JOIN_LOGI("VehInOut: sent %s ped=%u veh=%u", ev.entered ? "request_in" : "request_out",
-                      info.localPlayerId, ev.vehicleId);
+            if (ev.entered) {
+                SetVehicleInOutPending(VehicleInOutPending::RequestIn);
+                g_inOutVehicle = ev.vehicleId;
+                JOIN_LOGI("VehInOut: sent request_in ped=%u veh=%u", info.localPlayerId, ev.vehicleId);
+            } else {
+                // Desktop RemoveFromVehicle before waiting for FELL_OFF_RETURN.
+                RemoteVehicle::ClearMatchingSeat(info.localPlayerId, ev.vehicleId, ev.seat);
+                WorldRPG::Game::NoteRemoteUnseat(info.localPlayerId);
+                g_inOutPending = VehicleInOutPending::None;
+                g_inOutVehicle = ev.vehicleId;
+                JOIN_LOGI("VehInOut: sent notify_fell_off ped=%u veh=%u", info.localPlayerId, ev.vehicleId);
+            }
+        }
+        // Pending REQUEST_IN but body left before NOTIFY_IN: VEHICLE_NOTIFY_IN_ABORT (CClientPed.cpp:10451-10464).
+        if (g_inOutPending == VehicleInOutPending::RequestIn) {
+            WorldRPG::Game::LocalCarState car{};
+            const bool bodyIn = WorldRPG::Game::CopyLocalCar(car) && car.vehicleId == g_inOutVehicle;
+            if (!bodyIn) {
+                BitStreamWriter w;
+                w.Write(static_cast<uint8_t>(58));
+                WriteFieldLsb(w, info.localPlayerId & 0x1FFFFu, NEON_ELEMENT_ID_BITS);
+                WriteFieldLsb(w, g_inOutVehicle & 0x1FFFFu, NEON_ELEMENT_ID_BITS);
+                WriteFieldLsb(w, 2u, 4);   // VEHICLE_NOTIFY_IN_ABORT
+                WriteFieldLsb(w, 0u, 3);   // door
+                WriteFieldLsb(w, 0u, 1);   // SDoorOpenRatioSync uncompressed=0
+                WriteFieldLsb(w, 0u, 1);   // ratio 0
+                if (SendUpe(w)) {
+                    JOIN_LOGI("VehInOut: sent notify_in_abort ped=%u veh=%u", info.localPlayerId, g_inOutVehicle);
+                } else {
+                    JOIN_LOGE("VehInOut: send notify_in_abort failed veh=%u", g_inOutVehicle);
+                }
+                g_inOutPending = VehicleInOutPending::None;
+            }
         }
     }
 

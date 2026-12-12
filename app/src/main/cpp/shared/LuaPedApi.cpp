@@ -32,8 +32,8 @@ namespace WorldRPG::Script {
 namespace {
 
 // Nametag fields from CClientPlayer. Showing starts true. Color is white until a
-// script sets an override. A team color is not applied: OnPlayerList reads a team
-// id and drops it, so no player has a team. Cleared when InstallPedLua runs, which
+// script sets an override. Team membership comes from OnPlayerList / SET_PLAYER_TEAM.
+// Cleared when InstallPedLua runs, which
 // is each new Lua VM (a new session).
 struct Nametag {
     bool showing = true;

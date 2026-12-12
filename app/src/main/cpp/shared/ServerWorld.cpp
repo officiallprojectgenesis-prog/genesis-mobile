@@ -1842,6 +1842,8 @@ void OnPlayerQuit(uint32_t id, const char* reason) {
     if (id == 0 || id == 0xFFFFFFFFu || id == g_local) return;
     // CClientGame::QuitPlayer calls onClientPlayerQuit before deleting the player.
     if (g_hooks.playerQuit) g_hooks.playerQuit(id, reason ? reason : "Unknown");
+    // Leave every team roster (CClientPlayer::~CClientPlayer / SetTeam(nullptr)).
+    NotePlayerTeam(id, 0);
     {
         std::lock_guard<std::mutex> lock(g_lock);
         g_luaHandleGenerations.erase(id);
@@ -2012,6 +2014,19 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
     struct PlayerSeat { uint32_t player, vehicle; uint8_t index; };
     std::vector<PlayerSeat> seats;
     std::vector<std::pair<uint32_t, Game::PedRpcOp>> weapons;
+    struct PlayerListApply {
+        uint32_t id = 0;
+        uint32_t team = 0xFFFFFFFFu;
+        uint8_t alpha = 255;
+        uint8_t style = 0;
+        uint8_t moveAnim = 0;
+        bool hasJetpack = false;
+        bool nametagShowing = true;
+        bool nametagColorOverridden = false;
+        uint8_t nametagR = 255, nametagG = 255, nametagB = 255;
+        std::string nametagText;
+    };
+    std::vector<PlayerListApply> applies;
     std::unique_lock<std::mutex> lock(g_lock);
     int players = 0;
     // No fixed player cap (desktop CPacketHandler::Packet_PlayerList has none).
@@ -2030,10 +2045,17 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
         uint8_t flags = 0;
         if (!reader.Read(flags)) break;
         uint8_t tagLength = 0;
-        if (!reader.Read(tagLength) || !SkipBytes(reader, tagLength)) break;
+        if (!reader.Read(tagLength)) break;
+        std::string nametagText;
+        if (tagLength) {
+            nametagText.assign(tagLength, '\0');
+            if (!reader.ReadBits(reinterpret_cast<uint8_t*>(nametagText.data()), tagLength * 8u)) break;
+        }
+        uint8_t nametagColor[3] = {255, 255, 255};
+        bool nametagColorOverridden = false;
         if (flags & 0x04) {
-            uint8_t color[3] = {};
-            if (!reader.ReadBits(color, 24)) break;
+            if (!reader.ReadBits(nametagColor, 24)) break;
+            nametagColorOverridden = true;
         }
         uint8_t moveAnim = 0;
         if (!reader.Read(moveAnim)) { DIAG("PLAYER_LIST id=%u stop at moveAnim bit=%zu", id, reader.GetReadOffsetBits()); break; }
@@ -2061,9 +2083,9 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
         ++players;
         bool hasTeam = false;
         if (!ReadFlag(reader, hasTeam)) break;
+        uint32_t teamId = 0xFFFFFFFFu;
         if (hasTeam) {
-            uint32_t team = 0;
-            if (!ReadElementId(reader, team)) break;
+            if (!ReadElementId(reader, teamId)) break;
         }
         const bool inVehicle = (flags & 0x20) != 0;
         uint32_t vehicle = 0;
@@ -2085,8 +2107,13 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
         g_visuals[id].dimension = static_cast<uint16_t>(dimension);
         if (id == g_local) g_localDimension = static_cast<uint16_t>(dimension);
         if (!ReadCompressed(reader, 1, alpha) || !reader.Read(interior)) { DIAG("PLAYER_LIST id=%u stop at alpha/interior bit=%zu", id, reader.GetReadOffsetBits()); break; }
-        g_visuals[id].interior=interior;
-        if(id==g_local) g_localInterior=interior;
+        g_visuals[id].interior = interior;
+        g_visuals[id].a = static_cast<int>(alpha & 0xFFu);
+        if (id == g_local) g_localInterior = interior;
+        // Flags byte (mobile MSB-first layout used by this reader): bit7 dead, bit6 spawned,
+        // bit5 inVehicle, bit4 jetpack, bit3 nametag showing, bit2 nametag color, bit1 headless, bit0 frozen.
+        const bool hasJetpack = (flags & 0x10) != 0;
+        const bool nametagShowing = (flags & 0x08) != 0;
         bool animated = false;
         for (int slot = 0; slot < 16; ++slot) {
             bool occupied = false;
@@ -2122,6 +2149,20 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
             DIAG("PLAYER_LIST id=%u animation %s/%s (not applied)", id, block.c_str(), anim.c_str());
         }
         if (inVehicle) seats.push_back({id, vehicle, seat});
+        PlayerListApply apply;
+        apply.id = id;
+        apply.team = teamId;
+        apply.alpha = static_cast<uint8_t>(alpha & 0xFFu);
+        apply.style = style;
+        apply.moveAnim = moveAnim;
+        apply.hasJetpack = hasJetpack;
+        apply.nametagShowing = nametagShowing;
+        apply.nametagColorOverridden = nametagColorOverridden;
+        apply.nametagR = nametagColor[0];
+        apply.nametagG = nametagColor[1];
+        apply.nametagB = nametagColor[2];
+        apply.nametagText = std::move(nametagText);
+        applies.push_back(std::move(apply));
     }
     lock.unlock();
     for (const auto& entry : seats) {
@@ -2130,6 +2171,21 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
     }
     // Never acquire the game registry lock while holding the world registry.
     for (const auto& [id, give] : weapons) Game::QueuePedRpc(id, give);
+    for (const auto& apply : applies) {
+        // CPacketHandler::Packet_PlayerList (CPacketHandler.cpp:1024-1071).
+        NotePlayerTeam(apply.id, apply.team);
+        PedQueries::Jetpack(apply.id, apply.hasJetpack);
+        Game::RpcSetAlpha(apply.id, apply.alpha);
+        Script::RpcSetPedFightingStyle(apply.id, apply.style);
+        Script::RpcSetPedMoveAnim(apply.id, apply.moveAnim);
+        if (!apply.nametagText.empty())
+            Script::RpcSetPlayerNametagText(apply.id, apply.nametagText, false);
+        Script::RpcSetPlayerNametagShowing(apply.id, apply.nametagShowing);
+        if (apply.nametagColorOverridden)
+            Script::RpcSetPlayerNametagColor(apply.id, apply.nametagR, apply.nametagG, apply.nametagB);
+        else
+            Script::RpcRemovePlayerNametagColor(apply.id);
+    }
     if (players > 0) SW_LOGI("PLAYER_LIST stored %d player model(s), %zu bits left", players, reader.GetRemainingBits());
     if (g_hooks.playerJoin)
         for (uint32_t id : joined) g_hooks.playerJoin(id);

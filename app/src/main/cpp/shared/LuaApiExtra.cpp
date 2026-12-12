@@ -29,6 +29,7 @@ extern "C" {
 #include <string>
 #include <strings.h>
 #include <unordered_map>
+#include <unordered_set>
 
 // Chat line sink (jni/JNI_OnLoad.cpp on Android, stubs/jni_bridge_stub.cpp in the headless build).
 namespace WorldRPG::JniBridge {
@@ -433,7 +434,8 @@ void PushDataValue(lua_State* L, const WorldRPG::ServerWorld::ElementDataValue& 
     else lua_pushlstring(L, value.text.data(), value.text.size());
 }
 
-// getElementData(element, key)
+// getElementData(element, key [, inherit = true])
+// CLuaElementDefsShared.cpp:17-61: walks parents when inherit is true.
 int GetElementData(lua_State* L) {
     uint32_t id = WorldRPG::ServerWorld::LocalPlayer();
     if (lua_istable(L, 1)) {
@@ -442,13 +444,27 @@ int GetElementData(lua_State* L) {
         lua_pop(L, 1);
     }
     const char* key = luaL_checkstring(L, 2);
-    lua_settop(L, 2);
-    PushElementDataValue(L, id, key);
-    // Desktop CLuaElementDefs::GetElementData pushes false when the key is missing, not nil.
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_pushboolean(L, 0);
+    bool inherit = true;
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_isboolean(L, 3)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        inherit = lua_toboolean(L, 3) != 0;
     }
+    uint32_t current = id;
+    std::unordered_set<uint32_t> seen;
+    while (current && seen.insert(current).second) {
+        PushElementDataValue(L, current, key);
+        if (!lua_isnil(L, -1)) {
+            return 1;
+        }
+        lua_pop(L, 1);
+        if (!inherit) break;
+        current = ClientElementParent(current);
+    }
+    // Desktop pushes false when the key is missing, not nil.
+    lua_pushboolean(L, 0);
     return 1;
 }
 

@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed — behavioural parity area pass (networking + Lua events)
+
+- **Player pure sync flags**: `bIsOnGround` / `bHasContact` / contact ElementID + contact-relative position from `PedQueries`; velocity bit only when moving (`NeonJoinProtocol.cpp`, `SPlayerPuresyncFlags` / `CNetAPI.cpp`). Goggles, stealth aim, anim interrupt and climb hang still fixed. Not yet run on a device.
+- **PED_SYNC on-fire / in-water**: hosted ped pulse reads `PedQueries` presentation (`NeonJoinProtocol.cpp`, `CPedSync.cpp`). Reloading and camera rotation still unhooked.
+- **Weapon switch to unarmed**: invalid sample after leaving a gun slot still writes slot 0 (`NeonJoinProtocol.cpp`, `CClientGame.cpp:1900-1968`).
+- **Vehicle enter/exit**: `REQUEST_IN` sends real water bit; spontaneous leave while script-seated sends `VEHICLE_NOTIFY_FELL_OFF` (8); pending `REQUEST_IN` with body gone sends `VEHICLE_NOTIFY_IN_ABORT` (2) (`NeonJoinProtocol.cpp`, `CClientPed.cpp:10451-10534`). Not yet run on a device.
+- **PLAYER_LIST apply**: team, alpha, fighting style, walk style, jetpack, nametag text/color/showing (`ServerWorld.cpp`, `CPacketHandler.cpp:1024-1071`). Animation block still not applied.
+- **PLAYER_QUIT / ENTITY_REMOVE**: quitting players leave team rosters; client-created children under removed elements are destroyed (`ServerWorld.cpp`, `LuaVMStub.cpp`).
+- **Lua events**: `addEventHandler` stores `low`/`normal`/`high`[+/-mod] priority and inserts higher first; `cancelEvent` returns a bool; nested events restore `source`/`this`/`eventName` (`LuaVMStub.cpp`, `CMapEventManager.cpp` / `CLuaFunctionDefs.Event.cpp`).
+- **`getElementData` inherit**: optional 3rd arg (default true) walks `ClientElementParent` (`LuaApiExtra.cpp`, `CLuaElementDefsShared.cpp:17-61`).
+- **Bitstream `0x003D`**: still deferred. Clothing native apply and fuller `getPedMoveState` task hooks remain open.
+
 ### Fixed — behavioural parity Pass 2/3 (Android vs desktop tracker)
 
 - **PLAYER_LIST cap**: removed the hard 64-player stop so list decode matches desktop `CPacketHandler::Packet_PlayerList` (`ServerWorld.cpp`).

@@ -75,6 +75,7 @@ extern "C" {
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <ctime>
 #include <variant>
@@ -97,6 +98,9 @@ struct DxRuntime {
         bool propagated = true;
         uint16_t netId = 0;
         uint32_t generation = 0;
+        // EEventPriorityType (Enums.h): LOW=0 NORMAL=1 HIGH=2, plus float mod (CMapEvent.cpp:44-46).
+        int priority = 1;
+        float priorityMod = 0.f;
     };
     std::unordered_map<std::string, std::vector<Handler>> handlers;
     // Resource that registered each handler, keyed by registry ref ("" for core scripts).
@@ -245,9 +249,18 @@ static bool g_eventCancelled = false;
 static bool g_wasEventCancelled = false;
 
 static int l_cancelEvent(lua_State* L) {
-    bool cancel = lua_isboolean(L, 1) ? lua_toboolean(L, 1) : true;
+    // CLuaFunctionDefs::CancelEvent (CLuaFunctionDefs.Event.cpp:270-281): returns true when set.
+    bool cancel = true;
+    if (!lua_isnoneornil(L, 1)) {
+        if (!lua_isboolean(L, 1)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        cancel = lua_toboolean(L, 1) != 0;
+    }
     g_eventCancelled = cancel;
-    return 0;
+    lua_pushboolean(L, 1);
+    return 1;
 }
 
 static int l_wasEventCancelled(lua_State* L) {
@@ -300,17 +313,45 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
     g_eventCancelled = false;
     g_wasEventCancelled = false;
     const int argBase = lua_gettop(from) - nargs + 1;
+    // Save the caller's source/this/eventName so a nested CallEvent restores them
+    // after every handler of this event (CMapEventManager::Call nested case).
+    lua_State* fromMain = Vms::MainOf(from);
+    int nestSource = LUA_NOREF, nestThis = LUA_NOREF, nestEventName = LUA_NOREF;
+    {
+        VmScope vm(fromMain);
+        lua_getglobal(fromMain, "source");
+        nestSource = luaL_ref(fromMain, LUA_REGISTRYINDEX);
+        lua_getglobal(fromMain, "this");
+        nestThis = luaL_ref(fromMain, LUA_REGISTRYINDEX);
+        lua_getglobal(fromMain, "eventName");
+        nestEventName = luaL_ref(fromMain, LUA_REGISTRYINDEX);
+    }
     std::optional<EventSourceScope> source;
     {
-        VmScope vm(Vms::MainOf(from));
+        VmScope vm(fromMain);
         source.emplace(g_dx.ownerNetId, g_dx.ownerGeneration);
     }
     auto finish = [&](bool cancelled) {
         g_wasEventCancelled = cancelled;
         g_eventCancelled = saved;
         {
-            VmScope vm(Vms::MainOf(from));
+            VmScope vm(fromMain);
             source.reset();
+            if (nestSource != LUA_NOREF) {
+                lua_rawgeti(fromMain, LUA_REGISTRYINDEX, nestSource);
+                lua_setglobal(fromMain, "source");
+                luaL_unref(fromMain, LUA_REGISTRYINDEX, nestSource);
+            }
+            if (nestThis != LUA_NOREF) {
+                lua_rawgeti(fromMain, LUA_REGISTRYINDEX, nestThis);
+                lua_setglobal(fromMain, "this");
+                luaL_unref(fromMain, LUA_REGISTRYINDEX, nestThis);
+            }
+            if (nestEventName != LUA_NOREF) {
+                lua_rawgeti(fromMain, LUA_REGISTRYINDEX, nestEventName);
+                lua_setglobal(fromMain, "eventName");
+                luaL_unref(fromMain, LUA_REGISTRYINDEX, nestEventName);
+            }
         }
         lua_pop(from, nargs);
         return !cancelled;
@@ -787,6 +828,28 @@ static int l_addEventHandler(lua_State* L) {
         }
         propagated = lua_toboolean(L, 4) != 0;
     }
+    // Arg 5: priority string "low"/"normal"/"high" with optional +/- mod (CLuaFunctionDefs.Event.cpp:47-75).
+    int priority = 1;  // NORMAL
+    float priorityMod = 0.f;
+    if (!lua_isnoneornil(L, 5)) {
+        if (!lua_isstring(L, 5)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        std::string pri = lua_tostring(L, 5);
+        const size_t sign = pri.find_first_of("+-");
+        if (sign != std::string::npos) {
+            priorityMod = static_cast<float>(std::atof(pri.c_str() + sign));
+            pri.resize(sign);
+        }
+        if (pri == "low") priority = 0;
+        else if (pri == "normal") priority = 1;
+        else if (pri == "high") priority = 2;
+        else {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
     auto& list = g_dx.handlers[name];
     for (const DxRuntime::Handler& handler : list) {
         if (handler.element != element) continue;
@@ -799,8 +862,16 @@ static int l_addEventHandler(lua_State* L) {
     }
     lua_pushvalue(L, 3);
     const int ref = Vms::Ref(L);
-    DxRuntime::Handler added{ref, element, propagated, g_dx.ownerNetId, g_dx.ownerGeneration};
-    list.push_back(added);
+    DxRuntime::Handler added{ref, element, propagated, g_dx.ownerNetId, g_dx.ownerGeneration, priority, priorityMod};
+    // CMapEventManager::AddInternal: higher priority first (CMapEvent.cpp:44-46).
+    auto higher = [](const DxRuntime::Handler& a, const DxRuntime::Handler& b) {
+        return a.priority > b.priority || (a.priority == b.priority && a.priorityMod > b.priorityMod);
+    };
+    auto insertAt = list.begin();
+    for (; insertAt != list.end(); ++insertAt) {
+        if (higher(added, *insertAt)) break;
+    }
+    list.insert(insertAt, added);
     g_dx.handlerOwner[ref] = g_dx.owner;
     if (std::strcmp(name, "onClientChatMessage") == 0) g_dx.chatHooked = true;
     lua_pushboolean(L, 1);
@@ -4154,15 +4225,30 @@ void ActiveVmFireWasted(bool player, uint32_t ped, uint32_t killer, int weapon, 
 
 static void OnPlayerJoinHook(uint32_t id) { ActiveVmFireElementEvent(g_dx.L, "onClientPlayerJoin", id, 0); }
 
+static void DestroyClientCreatedChildren(uint32_t id) {
+    // CElementDeleter::DeleteClientChildren (CClientEntity.cpp / CResource.cpp): local
+    // script elements parented under a removed server element are destroyed with it.
+    std::vector<uint32_t> kids;
+    CopyClientChildren(id, kids);
+    for (uint32_t child : kids) {
+        if (!ClientCreatedElement(child)) continue;
+        ActiveVmFireDestroySubtree(g_dx.L, child, ClientCreatedElement);
+        DestroyClientChildren(child);
+        DestroyClientElement(child);
+    }
+}
+
 static void OnPlayerQuitHook(uint32_t id, const char* reason) {
     if (!g_dx.L) return;
     lua_pushstring(g_dx.L, reason);
     ActiveVmFireElementEvent(g_dx.L, "onClientPlayerQuit", id, 1);
+    DestroyClientCreatedChildren(id);
     DropClientElementData(Vms::Primary(), id);
 }
 
 static void OnElementDestroyHook(uint32_t id) {
     ActiveVmFireElementEvent(g_dx.L, "onClientElementDestroy", id, 0);
+    DestroyClientCreatedChildren(id);
     DropClientElementData(Vms::Primary(), id);
 }
 
