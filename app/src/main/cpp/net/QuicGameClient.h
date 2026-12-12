@@ -19,6 +19,8 @@ public:
     // at least (bits + 7) / 8 bytes to receive it.
     int Poll(uint8_t* kind, uint32_t* bits, uint8_t* payload, int capacity);
     bool Send(uint8_t kind, uint32_t bits, const uint8_t* payload, uint8_t mode, uint8_t channel);
+    // Application RTT estimate in ms (no NeonGame Ping export yet).
+    int Ping() const;
 private:
     struct Connection;
     explicit QuicGameClient(std::shared_ptr<Connection> conn);

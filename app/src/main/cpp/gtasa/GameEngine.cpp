@@ -5997,6 +5997,18 @@ void ClearScriptCamera() {
     g_scriptCam.on = false;
 }
 
+bool CopyScriptCamera(float& x, float& y, float& z, float& lookX, float& lookY, float& lookZ) {
+    std::lock_guard<std::mutex> lock(g_scriptMu);
+    if (!g_scriptCam.on) return false;
+    x = g_scriptCam.x;
+    y = g_scriptCam.y;
+    z = g_scriptCam.z;
+    lookX = g_scriptCam.lx;
+    lookY = g_scriptCam.ly;
+    lookZ = g_scriptCam.lz;
+    return true;
+}
+
 bool NoteScriptTime(int hour, int minute) {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 60) return false;
     std::lock_guard<std::mutex> lock(g_scriptMu);

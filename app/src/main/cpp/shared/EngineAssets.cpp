@@ -36,6 +36,7 @@ extern "C" {
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace WorldRPG::Script {
@@ -985,9 +986,54 @@ int FreeTxd(lua_State* L) {
     return 1;
 }
 
-int AddClothesTxd(lua_State* L) { return luaL_error(L, "%s", ParserBad("engineAddClothingTXD", "txd", 1, ParserGot(L, 1)).c_str()); }
+// Desktop CLuaEngineDefs::EngineAddClothingTXD / EngineAddClothingModel
+// (CLuaEngineDefs.cpp:1040-1048, 1252-1260). Registers clothing texture/model
+// names on the asset; native CClothes rebuild hooks remain a DIAG until wired.
+std::unordered_map<uint32_t, std::unordered_set<std::string>> g_clothingTxdNames;
+std::unordered_map<uint32_t, std::unordered_set<std::string>> g_clothingDffNames;
+bool g_diagClothesAsset = false;
 
-int AddClothesModel(lua_State* L) { return luaL_error(L, "%s", ParserBad("engineAddClothingModel", "dff", 1, ParserGot(L, 1)).c_str()); }
+int AddClothesTxd(lua_State* L) {
+    constexpr const char* function = "engineAddClothingTXD";
+    const uint32_t id = ElementIdOf(L, 1);
+    const auto it = g_assets.find(id);
+    if (it == g_assets.end() || !it->second.txd)
+        return luaL_error(L, "%s", ParserBad(function, "txd", 1, ParserGot(L, 1)).c_str());
+    std::string name, error;
+    if (!ReadParserString(L, 2, function, name, error)) return luaL_error(L, "%s", error.c_str());
+    if (name.find(".txd") == std::string::npos)
+        return luaL_error(L, "Invalid file name specified (%s)", name.c_str());
+    auto& names = g_clothingTxdNames[id];
+    if (!names.insert(name).second)
+        return luaL_error(L, "Texture already added (%s)", name.c_str());
+    if (!g_diagClothesAsset) {
+        g_diagClothesAsset = true;
+        LUA_LOGI("DIAG engineAddClothingTXD: clothing TXD registered; CClientTXD::AddClothingTexture native apply not hooked");
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int AddClothesModel(lua_State* L) {
+    constexpr const char* function = "engineAddClothingModel";
+    const uint32_t id = ElementIdOf(L, 1);
+    const auto it = g_assets.find(id);
+    if (it == g_assets.end() || it->second.txd)
+        return luaL_error(L, "%s", ParserBad(function, "dff", 1, ParserGot(L, 1)).c_str());
+    std::string name, error;
+    if (!ReadParserString(L, 2, function, name, error)) return luaL_error(L, "%s", error.c_str());
+    if (name.find(".dff") == std::string::npos)
+        return luaL_error(L, "Invalid file name specified (%s)", name.c_str());
+    auto& names = g_clothingDffNames[id];
+    if (!names.insert(name).second)
+        return luaL_error(L, "Model already added (%s)", name.c_str());
+    if (!g_diagClothesAsset) {
+        g_diagClothesAsset = true;
+        LUA_LOGI("DIAG engineAddClothingModel: clothing DFF registered; CClientDFF::AddClothingModel native apply not hooked");
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
 
 bool CanonicalNeonPath(const std::string& path) {
     if (path.empty() || path.size() > std::numeric_limits<std::uint16_t>::max() || path.front() == '/' || path.back() == '/' ||

@@ -1,4 +1,5 @@
 #include "CorePackets.h"
+#include "AntiCheatValidator.h"
 #include "WorldNativeBridge.h"
 
 #include "LuaApiExtra.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -2304,6 +2306,38 @@ void ResetSession() {
         g_lastReturnSync = ReturnSyncRecord{};
         g_lastUpdateInfo = UpdateInfoRecord{};
         g_lastDebugEvent = DebugEventRecord{};
+    }
+}
+
+void PulseAntiCheat() {
+    // CClientGame::DoPulse (CClientGame.cpp:1235-1283): run client checks and forward
+    // PLAYER_TRANSGRESSION / PLAYER_DIAGNOSTIC. Never bans locally.
+    static WorldRPG::Security::AntiCheatValidator validator;
+    static bool ready = false;
+    static std::string lastDiagnostic;
+    static uint32_t lastRunMs = 0;
+    const uint32_t now = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (!ready) {
+        ready = validator.initialize();
+        validator.setViolationCallback([](const WorldRPG::Security::ACCheckResult& violation) {
+            const uint32_t level = violation.result == WorldRPG::Security::ACResult::FAIL ? 14u : 1u;
+            const std::string message = std::string("AC #") + std::to_string(level) + " " +
+                                        violation.checkName + " " + violation.detail;
+            SendPlayerTransgression(level, message);
+        });
+    }
+    if (!ready) return;
+    // Desktop runs every pulse; keep the heavy checks to ~1 Hz on the phone.
+    if (now - lastRunMs < 1000) return;
+    lastRunMs = now;
+    validator.runAllChecks();
+    const auto checks = validator.getRegisteredChecks();
+    std::string diagnostic = "ac-checks=" + std::to_string(checks.size());
+    if (diagnostic != lastDiagnostic) {
+        lastDiagnostic = diagnostic;
+        SendPlayerDiagnostic(diagnostic);
     }
 }
 

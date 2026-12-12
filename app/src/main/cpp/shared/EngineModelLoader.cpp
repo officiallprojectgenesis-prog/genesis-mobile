@@ -252,6 +252,7 @@ struct ModelAssets {
 // CStreaming::ConvertBufferToObject calls the loaders synchronously on the game thread.
 thread_local std::unordered_map<std::uint16_t, ModelAssets> modelAssets;
 std::unordered_map<int, void*> customModels;  // engineRequestModel slots this client owns
+std::unordered_map<std::uint16_t, int> serverLogicalModels;  // RPC 221 logical → native slot
 thread_local std::unordered_set<std::uint16_t> pendingRefreshes;
 thread_local bool refreshQueued = false;
 thread_local const std::vector<ImportedTxd>* currentTextures = nullptr;
@@ -616,9 +617,38 @@ bool NativeFreeModel(int id) {
         ::operator delete(info);
         customModels.erase(found);
         modelAssets.erase(static_cast<std::uint16_t>(id));
+        for (auto it = serverLogicalModels.begin(); it != serverLogicalModels.end();) {
+            if (it->second == id) it = serverLogicalModels.erase(it);
+            else ++it;
+        }
         freed = true;
     });
     return freed;
+}
+
+// Desktop ServerModelRegistry (bitstream >= ServerModelRegistry): the server assigns a
+// logical id; the client maps it onto a free native object-model slot.
+bool NativeBindServerModel(uint16_t logicalId, int parentId, uint8_t /*type*/, const std::string& /*name*/) {
+    if (logicalId == 0) return false;
+    const auto existing = serverLogicalModels.find(logicalId);
+    if (existing != serverLogicalModels.end()) return existing->second > 0;
+    const int allocated = NativeAllocateObjectModel(parentId);
+    if (allocated < 0) return false;
+    serverLogicalModels[logicalId] = allocated;
+    return true;
+}
+
+bool NativeFreeServerModel(uint16_t logicalId) {
+    const auto found = serverLogicalModels.find(logicalId);
+    if (found == serverLogicalModels.end()) return false;
+    const int native = found->second;
+    serverLogicalModels.erase(found);
+    return NativeFreeModel(native);
+}
+
+int NativeResolveServerModel(uint16_t logicalId) {
+    const auto found = serverLogicalModels.find(logicalId);
+    return found == serverLogicalModels.end() ? -1 : found->second;
 }
 
 namespace {
@@ -941,6 +971,9 @@ bool NativeGetModelTextureNames(std::uint16_t, std::vector<std::string>&) { retu
 void NativeReleaseModelAsset(std::uint64_t, void*) {}
 int NativeAllocateObjectModel(int) { return -1; }
 bool NativeFreeModel(int) { return false; }
+bool NativeBindServerModel(uint16_t, int, uint8_t, const std::string&) { return false; }
+bool NativeFreeServerModel(uint16_t) { return false; }
+int NativeResolveServerModel(uint16_t) { return -1; }
 
 } // namespace WorldRPG::Script
 

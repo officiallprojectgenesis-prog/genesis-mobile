@@ -596,6 +596,17 @@ void NoteScriptCamera(float x, float y, float z, float lx, float ly, float lz) {
     for (int i = 0; i < 6; ++i) probe.camera[i] = values[i];
 }
 void ClearScriptCamera() { ++WorldRPG::Headless::Probe().cameraClears; }
+bool CopyScriptCamera(float& x, float& y, float& z, float& lookX, float& lookY, float& lookZ) {
+    const auto& probe = WorldRPG::Headless::Probe();
+    if (probe.cameraNotes == 0 || probe.cameraClears >= probe.cameraNotes) return false;
+    x = probe.camera[0];
+    y = probe.camera[1];
+    z = probe.camera[2];
+    lookX = probe.camera[3];
+    lookY = probe.camera[4];
+    lookZ = probe.camera[5];
+    return true;
+}
 bool NoteScriptTime(int hour, int minute) {
     if (hour < 0 || hour > 23 || minute < 0 || minute > 60) return false;
     auto& probe = WorldRPG::Headless::Probe();

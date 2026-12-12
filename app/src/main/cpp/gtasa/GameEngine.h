@@ -237,6 +237,8 @@ void NoteScriptFrozen(uint32_t id, bool frozen);
 // setCameraMatrix position and look-at. Applied on the game thread until cleared.
 void NoteScriptCamera(float x, float y, float z, float lookX, float lookY, float lookZ);
 void ClearScriptCamera();
+// True when a script fixed camera is active (setCameraMatrix / NoteScriptCamera).
+bool CopyScriptCamera(float& x, float& y, float& z, float& lookX, float& lookY, float& lookZ);
 // setTime / setWeather. False when the arguments are outside the desktop range.
 bool NoteScriptTime(int hour, int minute);
 bool NoteScriptWeather(int weather);

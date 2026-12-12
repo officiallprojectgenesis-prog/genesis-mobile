@@ -133,6 +133,7 @@ set(NATIVE_SOURCES
     "${NATIVE_DIR}/shared/ServerWorld.cpp"
     "${NATIVE_DIR}/shared/ServerRpc.cpp"
     "${NATIVE_DIR}/shared/CorePackets.cpp"
+    "${NATIVE_DIR}/shared/AntiCheatValidator.cpp"
     "${NATIVE_DIR}/shared/ConnectionLoading.cpp"
     "${NATIVE_DIR}/shared/entity/EntityAddCore.cpp"
     "${NATIVE_DIR}/shared/entity/EntityAddDummy.cpp"

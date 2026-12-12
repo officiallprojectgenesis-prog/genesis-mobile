@@ -1520,9 +1520,50 @@ static int l_getDistanceBetweenPoints2D(lua_State* L) {
     return 1;
 }
 
-// Desktop MTA getPedMoveState(): "stand" until the engine exposes the ped's move state.
+// Desktop CClientPed::GetMovementState / GetMovementState(string)
+// (CClientPed.cpp:4330-4420, names at 745-761). Full task-name mapping needs native
+// task hooks; approximate from synced presentation + body speed until those land.
 static int l_getPedMoveState(lua_State* L) {
-    lua_pushstring(L, "stand");
+    uint32_t id = 0;
+    if (lua_gettop(L) >= 1 && !lua_isnil(L, 1)) id = ElementIdOf(L, 1);
+    if (id == 0) id = ServerWorld::LocalPlayer();
+    if (id == 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const auto presentation = PedQueries::ReadPresentation(id);
+    if (presentation.jetpack || presentation.hasJetpack) {
+        lua_pushstring(L, "jetpack_flying");
+        return 1;
+    }
+    if (presentation.inWater) {
+        lua_pushstring(L, "swim");
+        return 1;
+    }
+    float vx = 0, vy = 0, vz = 0;
+    if (id == ServerWorld::LocalPlayer()) {
+        float x = 0, y = 0, z = 0, heading = 0, health = 0;
+        Game::CopyBody(x, y, z, heading, vx, vy, vz, health);
+    } else {
+        float heading = 0;
+        Game::CopyRemotePedMotion(id, heading, vx, vy, vz);
+    }
+    const float speed2 = vx * vx + vy * vy;
+    const float speed = std::sqrt(speed2);
+    const bool airborne = presentation.hasOnGround && !presentation.onGround && !presentation.inWater;
+    if (airborne) {
+        lua_pushstring(L, vz > 0.35f ? "jump" : "fall");
+        return 1;
+    }
+    if (presentation.ducked) {
+        lua_pushstring(L, speed > 0.05f ? "crawl" : "crouch");
+        return 1;
+    }
+    const char* state = "stand";
+    if (speed > 4.5f) state = "sprint";
+    else if (speed > 2.2f) state = "jog";
+    else if (speed > 0.15f) state = "walk";
+    lua_pushstring(L, state);
     return 1;
 }
 
@@ -3330,11 +3371,80 @@ static void ApplyGuiMouse(const CursorEvent& ev) {
     if (hit == pressed) FireGuiMouseEvent("onClientGUIClick", hit, "up", ev.x, ev.y);
 }
 
+// Desktop CClientGame click path (CClientGame.cpp:2485-2581): camera origin →
+// CalcWorldCoors far target → ProcessLineOfSight → world hit + clicked element.
+static void ClickWorldFromScreen(float sx, float sy, float& wx, float& wy, float& wz, uint32_t& hitElement) {
+    hitElement = 0;
+    float m[16];
+    if (!Game::CopyCameraViewMatrix(m) || g_dx.screenW <= 0 || g_dx.screenH <= 0) {
+        float px = 0, py = 0, pz = 0, heading = 0;
+        Game::CopyPose(px, py, pz, heading);
+        wx = px;
+        wy = py;
+        wz = pz;
+        return;
+    }
+    constexpr float kDepth = 300.f;  // desktop vecScreen.z = 300
+    const double a00 = m[0], a01 = m[1], a02 = m[2];
+    const double a10 = m[4], a11 = m[5], a12 = m[6];
+    const double a20 = m[8], a21 = m[9], a22 = m[10];
+    const double c00 = a11 * a22 - a12 * a21;
+    const double c01 = -(a10 * a22 - a12 * a20);
+    const double c02 = a10 * a21 - a11 * a20;
+    const double c10 = -(a01 * a22 - a02 * a21);
+    const double c11 = a00 * a22 - a02 * a20;
+    const double c12 = -(a00 * a21 - a01 * a20);
+    const double c20 = a01 * a12 - a02 * a11;
+    const double c21 = -(a00 * a12 - a02 * a10);
+    const double c22 = a00 * a11 - a01 * a10;
+    const double det = a00 * c00 + a01 * c01 + a02 * c02;
+    const float camX = m[12], camY = m[13], camZ = m[14];
+    float targetX = camX, targetY = camY, targetZ = camZ;
+    if (std::isfinite(det) && std::fabs(det) >= 1e-12) {
+        const double invDet = 1.0 / det;
+        const double vx = (static_cast<double>(sx) * kDepth / static_cast<double>(g_dx.screenW)) - camX;
+        const double vy = (static_cast<double>(sy) * kDepth / static_cast<double>(g_dx.screenH)) - camY;
+        const double vz = static_cast<double>(kDepth) - camZ;
+        targetX = static_cast<float>((vx * c00 + vy * c01 + vz * c02) * invDet);
+        targetY = static_cast<float>((vx * c10 + vy * c11 + vz * c12) * invDet);
+        targetZ = static_cast<float>((vx * c20 + vy * c21 + vz * c22) * invDet);
+    }
+    Game::LineOfSightFlags flags{};
+    Game::LineOfSightResult hit{};
+    if (Game::ProcessLineOfSight(camX, camY, camZ, targetX, targetY, targetZ, flags, hit)) {
+        wx = hit.x;
+        wy = hit.y;
+        wz = hit.z;
+        if (hit.hitElement != 0 && hit.hitElement != 0xFFFFFFFFu) hitElement = hit.hitElement;
+        return;
+    }
+    wx = targetX;
+    wy = targetY;
+    wz = targetZ;
+}
+
+static void PushClickArgs(lua_State* L, const char* state, float sx, float sy) {
+    float wx = 0, wy = 0, wz = 0;
+    uint32_t hitElement = 0;
+    ClickWorldFromScreen(sx, sy, wx, wy, wz, hitElement);
+    lua_pushstring(L, "left");
+    lua_pushstring(L, state);
+    lua_pushnumber(L, sx);
+    lua_pushnumber(L, sy);
+    lua_pushnumber(L, wx);
+    lua_pushnumber(L, wy);
+    lua_pushnumber(L, wz);
+    if (hitElement) PushElement(L, hitElement);
+    else lua_pushboolean(L, 0);
+}
+
 // button, state, absoluteX, absoluteY, worldX, worldY, worldZ, clickedElement.
 static constexpr int kTouchZoneActionBase = 10;  // 10 down, 11 up: a touch inside an addTouchCaptureZone rectangle
 static void ApplyCursorEvent(const CursorEvent& ev) {
-    float px = 0, py = 0, pz = 0, heading = 0;
-    WorldRPG::Game::CopyPose(px, py, pz, heading);
+    float px = 0, py = 0, pz = 0;
+    uint32_t clickHit = 0;
+    ClickWorldFromScreen(ev.x, ev.y, px, py, pz, clickHit);
+    (void)clickHit;
     if (ev.action >= kTouchZoneActionBase) {
         // The overlay took this touch from the game because it started in a zone the resource drew
         // (addTouchCaptureZone). No cursor is showing, so only the root onClientClick fires; widgets and
@@ -3342,14 +3452,7 @@ static void ApplyCursorEvent(const CursorEvent& ev) {
         if (GuiCursorShown()) return;
         lua_State* L = g_dx.L;
         if (!L) return;
-        lua_pushstring(L, "left");
-        lua_pushstring(L, ev.action == kTouchZoneActionBase ? "down" : "up");
-        lua_pushnumber(L, ev.x);
-        lua_pushnumber(L, ev.y);
-        lua_pushnumber(L, px);
-        lua_pushnumber(L, py);
-        lua_pushnumber(L, pz);
-        lua_pushboolean(L, 0);
+        PushClickArgs(L, ev.action == kTouchZoneActionBase ? "down" : "up", ev.x, ev.y);
         fireHandlers("onClientClick", 8, ClientRootElement());
         return;
     }
@@ -3407,14 +3510,7 @@ static void ApplyCursorEvent(const CursorEvent& ev) {
     // then the client's onClientClick, which desktop fires over widgets too.
     ApplyGuiMouse(ev);
     if (!GuiCursorShown()) return;
-    lua_pushstring(L, "left");
-    lua_pushstring(L, ev.action == 0 ? "down" : "up");
-    lua_pushnumber(L, ev.x);
-    lua_pushnumber(L, ev.y);
-    lua_pushnumber(L, px);
-    lua_pushnumber(L, py);
-    lua_pushnumber(L, pz);
-    lua_pushboolean(L, 0);
+    PushClickArgs(L, ev.action == 0 ? "down" : "up", ev.x, ev.y);
     fireHandlers("onClientClick", 8, ClientRootElement());
     if (ev.action == 0) {
         const uint64_t now = DxNow();

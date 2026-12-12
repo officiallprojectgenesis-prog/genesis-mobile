@@ -31,5 +31,10 @@ void NativeReleaseModelAsset(std::uint64_t asset, void* dictionary);
 // model parent, or -1. engineFreeModel: false while an entity still uses it.
 int NativeAllocateObjectModel(int parent);
 bool NativeFreeModel(int id);
+// RPC 221/222: map a server logical model id onto a free native object slot.
+bool NativeBindServerModel(uint16_t logicalId, int parentId, uint8_t type, const std::string& name);
+bool NativeFreeServerModel(uint16_t logicalId);
+int NativeResolveServerModel(uint16_t logicalId);  // native id or -1
+
 
 } // namespace WorldRPG::Script

@@ -272,6 +272,8 @@ void NoteObjectSync(uint32_t id, bool hasPos, const float pos[3], bool hasRot, c
                     bool hasHealth, float health);
 void SetObjectSyncHosted(uint32_t id, bool hosted);
 bool ObjectSyncHosted(uint32_t id);
+// Hosted OBJECT_STARTSYNC ids for outbound CObjectSync::DoPulse.
+size_t CopyHostedObjectIds(uint32_t* out, size_t capacity);
 // Building LowLodObjectID from ENTITY_ADD (23). False when id is not a building.
 bool CopyBuildingLowLod(uint32_t id, uint32_t& outLowLod);
 // A vehicle element for script state. Does not replace a player, ped, or other live kind.

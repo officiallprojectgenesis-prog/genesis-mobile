@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed — behavioural parity Pass 2/3 (Android vs desktop tracker)
+
+- **PLAYER_LIST cap**: removed the hard 64-player stop so list decode matches desktop `CPacketHandler::Packet_PlayerList` (`ServerWorld.cpp`).
+- **Click raycast**: `onClientClick` world hit uses camera matrix + depth 300 + `ProcessLineOfSight` (`LuaVMStub.cpp`, desktop `CClientGame.cpp:2485-2581`). Not yet run on a device.
+- **Server models RPC 221/222**: `ALLOCATE_SERVER_MODEL` / `FREE_SERVER_MODEL` map logical ids onto native object slots via `NativeBindServerModel` / `NativeFreeServerModel` (`EngineModelLoader.cpp`, `ServerRpc.cpp`). Not yet run on a device.
+- **Outbound sync callers**: joined pulse sends `CAMERA_SYNC` (85) on `camSync` interval and `OBJECT_SYNC` (88) for hosted objects; local vehicle damage setters send `VEHICLE_DAMAGE_SYNC` (59); server `createWeapon` fires send `WEAPON_BULLETSYNC` (100) for types 22–34 (`NeonJoinProtocol.cpp`, `LuaVehicleApi.cpp`, `LuaWeaponApi.cpp`). Not yet run on a device.
+- **Anti-cheat**: `PulseAntiCheat` instantiates `AntiCheatValidator` and sends `PLAYER_TRANSGRESSION` (91) / `PLAYER_DIAGNOSTIC` (92) (`CorePackets.cpp`, desktop `CClientGame.cpp:1235-1283`). Not yet run on a device.
+- **QUIC ping**: `GetPing` uses an application RTT estimate from QUIC send→poll samples (`QuicGameClient.cpp`, `RakNetWrapper.cpp`). No NeonGame Ping export yet. Not yet run on a device.
+- **`getPedMoveState`**: approximates stand/walk/jog/sprint/crouch/crawl/swim/jump/fall/jetpack from presentation flags + body speed (`LuaVMStub.cpp`, desktop `CClientPed.cpp:4330-4420`). Full task-name mapping still needs native task hooks. Not yet run on a device.
+- **`engineAddClothingTXD` / `engineAddClothingModel`**: accept TXD/DFF elements and register clothing names with desktop validation; native clothing apply remains DIAG (`EngineAssets.cpp`, `CLuaEngineDefs.cpp:1040-1048,1252-1260`). Not yet run on a device.
+- **Bitstream `0x003D`**: still deferred (pinned `0x0030`) until ExtendedWorldPositions and native-task readers are ready.
+
 ### Fixed — behavioural parity Pass 1 (Android vs desktop tracker)
 
 - **Join-time key proof (PR #135)**: `AndroidTicketProof` keeps the attested Keystore key; `MOD_NAME` reads the optional 32-byte android join nonce; the launcher signs `"neon-android-join-v1\0" || nonce || jti` (DER ECDSA P-256) and `BuildJoinData` appends the signature after the ticket (`JoinDataCodec.h`, `NeonJoinProtocol.cpp`, `NeonIdentityUi.kt`).

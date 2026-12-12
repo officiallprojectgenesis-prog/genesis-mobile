@@ -1731,6 +1731,17 @@ bool ObjectSyncHosted(uint32_t id) {
     return found != g_visuals.end() && found->second.kind == 3 && found->second.hosted;
 }
 
+size_t CopyHostedObjectIds(uint32_t* out, size_t capacity) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    size_t count = 0;
+    for (const auto& [id, visual] : g_visuals) {
+        if (visual.kind != 3 || !visual.hosted) continue;
+        if (out && count < capacity) out[count] = id;
+        ++count;
+    }
+    return count;
+}
+
 bool CopyBuildingLowLod(uint32_t id, uint32_t& outLowLod) {
     std::lock_guard<std::mutex> lock(g_lock);
     auto found = g_visuals.find(id);
@@ -2003,7 +2014,8 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
     std::vector<std::pair<uint32_t, Game::PedRpcOp>> weapons;
     std::unique_lock<std::mutex> lock(g_lock);
     int players = 0;
-    while (reader.GetRemainingBits() > 40 && players < 64) {
+    // No fixed player cap (desktop CPacketHandler::Packet_PlayerList has none).
+    while (reader.GetRemainingBits() > 40) {
         uint32_t id = 0;
         uint8_t context = 0, nickLength = 0;
         if (!ReadElementId(reader, id) || !reader.Read(context) || !reader.Read(nickLength) || nickLength > 32)

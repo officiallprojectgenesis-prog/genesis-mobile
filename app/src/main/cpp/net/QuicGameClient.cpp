@@ -77,6 +77,9 @@ struct QuicGameClient::Connection {
     std::deque<Frame> frames;
     size_t queuedBytes = 0;
     bool closed = false;
+    std::atomic<int> pingMs{0};
+    std::chrono::steady_clock::time_point lastSend{};
+    bool haveSend = false;
     ~Connection() { if (handle) NeonGameClose(handle); }
 };
 
@@ -224,11 +227,31 @@ int QuicGameClient::Poll(uint8_t* kind, uint32_t* bits, uint8_t* payload, int ca
     std::copy(frame.payload.begin(), frame.payload.end(), payload);
     connection->queuedBytes -= frame.payload.size();
     connection->frames.pop_front();
+    if (connection->haveSend) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - connection->lastSend).count();
+        if (elapsed >= 0 && elapsed < 60000) {
+            const int sample = static_cast<int>(elapsed);
+            const int prev = connection->pingMs.load();
+            connection->pingMs.store(prev <= 0 ? sample : (prev * 7 + sample) / 8);
+        }
+        connection->haveSend = false;
+    }
     return 1;
 }
 bool QuicGameClient::Send(uint8_t kind, uint32_t bits, const uint8_t* payload, uint8_t mode, uint8_t channel) {
     if (!connection || connection->status.load() != 1) return false;
-    return NeonGameSend(connection->handle, kind, bits, const_cast<uint8_t*>(payload), mode, channel) == 1;
+    const bool ok = NeonGameSend(connection->handle, kind, bits, const_cast<uint8_t*>(payload), mode, channel) == 1;
+    if (ok) {
+        connection->lastSend = std::chrono::steady_clock::now();
+        connection->haveSend = true;
+    }
+    return ok;
+}
+
+int QuicGameClient::Ping() const {
+    if (!connection) return 0;
+    return connection->pingMs.load();
 }
 }
 #endif

@@ -1,5 +1,6 @@
 #include "DesktopLuaString.h"
 #include "LuaApiExtra.h"
+#include "CorePackets.h"
 #include "LuaFieldApi.h"
 #include "LuaVMStub.h"
 #include "ServerWorld.h"
@@ -802,6 +803,21 @@ VehicleFlags CopyFlags(uint32_t id) {
     return g_vehicleFlags[id];
 }
 
+// CDeathmatchVehicle::SyncDamageModel (CDeathmatchVehicle.cpp:118-129): when the local
+// client owns the vehicle (driver or unoccupied syncer), push part states upstream.
+void MaybeSendVehicleDamageSync(uint32_t id, const VehicleFlags& flags) {
+    if (!flags.damageReady) return;
+    WorldRPG::Game::LocalCarState localCar;
+    const bool driving = WorldRPG::Game::CopyLocalCar(localCar) && localCar.vehicleId == id && localCar.seat == 0;
+    if (!driving && !ServerWorld::ActorHosted(id)) return;
+    uint8_t doors[6], wheels[4], panels[7], lights[4];
+    for (int i = 0; i < 6; ++i) doors[i] = flags.doors[i];
+    for (int i = 0; i < 4; ++i) wheels[i] = flags.wheels[i];
+    for (int i = 0; i < 7; ++i) panels[i] = flags.panels[i];
+    for (int i = 0; i < 4; ++i) lights[i] = flags.lights[i];
+    CorePackets::SendVehicleDamageSync(id, doors, wheels, panels, lights);
+}
+
 void UpdateFlags(uint32_t id, const VehicleFlags& flags) {
     std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
     g_vehicleFlags[id] = flags;
@@ -1254,6 +1270,7 @@ bool DoorWriteBlocked(int model) {
     return HasModel(model, {424, 441, 457, 465, 485, 486, 501, 530, 531, 564, 568, 571, 572, 594});
 }
 
+
 void PrepareDamage(VehicleFlags& flags, int model) {
     if (flags.damageReady) return;
     flags.damageReady = true;
@@ -1349,6 +1366,7 @@ int SetVehicleDoorState(lua_State* L) {
     PrepareDamage(flags, model);
     flags.doors[door] = state;
     UpdateFlags(id, flags);
+    MaybeSendVehicleDamageSync(id, flags);
     (void)flying;
     lua_pushboolean(L, 1);
     return 1;
@@ -1377,6 +1395,7 @@ int SetVehicleLightState(lua_State* L) {
     auto flags = CopyFlags(id);
     flags.lights[light] = state;
     UpdateFlags(id, flags);
+    MaybeSendVehicleDamageSync(id, flags);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1412,6 +1431,7 @@ int SetVehiclePanelState(lua_State* L) {
     auto flags = CopyFlags(id);
     flags.panels[panel] = state;
     UpdateFlags(id, flags);
+    MaybeSendVehicleDamageSync(id, flags);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1461,6 +1481,7 @@ int SetVehicleWheelStates(lua_State* L) {
     flags.wheels[2] = next[2];
     flags.wheels[3] = next[3];
     UpdateFlags(id, flags);
+    MaybeSendVehicleDamageSync(id, flags);
     lua_pushboolean(L, 1);
     return 1;
 }

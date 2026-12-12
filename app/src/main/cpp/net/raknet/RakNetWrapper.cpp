@@ -1253,6 +1253,9 @@ void RakNetWrapper::NoteUsage(bool incoming, uint8_t id, size_t bytes) {
 
 int RakNetWrapper::GetPing() const {
     if (pImpl_->pc) return pImpl_->pc->Ping();
+#ifdef __ANDROID__
+    if (pImpl_->quic) return pImpl_->quic->Ping();
+#endif
     return pImpl_->adapter.getPing();
 }
 

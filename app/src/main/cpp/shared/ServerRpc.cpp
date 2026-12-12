@@ -1175,14 +1175,14 @@ Result HandleGlobalExtended(uint8_t func, BitStreamReader& reader) {
             return Result::Handled;
         }
         case Rpc::AllocateServerModel: {
+            // Desktop ServerModelRegistry (bitstream >= 0x33): logical id maps onto a free native slot.
             uint16_t logicalId = 0, parentId = 0;
             uint8_t rawType = 0;
             if (!reader.Read(logicalId) || !reader.Read(parentId) || !reader.Read(rawType)) return Result::Malformed;
             std::string name;
             if (reader.GetRemainingBits() >= 16) ReadU16String(reader, name);
             Enqueue([logicalId, parentId, rawType, name] {
-                const int allocated = Script::NativeAllocateObjectModel(static_cast<int>(parentId));
-                if (allocated < 0) {
+                if (!Script::NativeBindServerModel(logicalId, static_cast<int>(parentId), rawType, name)) {
                     LUA_LOGI("DIAG ALLOCATE_SERVER_MODEL: logical=%u parent=%u type=%u name=%s (allocation unavailable)",
                              static_cast<unsigned>(logicalId), static_cast<unsigned>(parentId),
                              static_cast<unsigned>(rawType), name.c_str());
@@ -1193,7 +1193,11 @@ Result HandleGlobalExtended(uint8_t func, BitStreamReader& reader) {
         case Rpc::FreeServerModel: {
             uint16_t logicalId = 0;
             if (!reader.Read(logicalId)) return Result::Malformed;
-            Enqueue([logicalId] { Script::NativeFreeModel(static_cast<int>(logicalId)); });
+            Enqueue([logicalId] {
+                if (!Script::NativeFreeServerModel(logicalId)) {
+                    LUA_LOGI("DIAG FREE_SERVER_MODEL: logical=%u (unmapped)", static_cast<unsigned>(logicalId));
+                }
+            });
             return Result::Handled;
         }
         case Rpc::ToggleDevTools: {

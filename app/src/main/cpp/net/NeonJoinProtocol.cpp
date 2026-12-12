@@ -3,6 +3,7 @@
 #include "DisconnectMessages.h"
 #include "../gtasa/GameEngine.h"
 #include "../shared/CombatSync.h"
+#include "../shared/CorePackets.h"
 #include "../shared/ConnectionLoading.h"
 #include "../shared/LuaApiExtra.h"
 #include "../shared/PedQueries.h"
@@ -202,6 +203,8 @@ struct NeonJoinClient::Impl {
     uint32_t lastKeyMs = 0;
     uint32_t lastPedMs = 0;
     uint32_t lastUnoccupiedMs = 0;
+    uint32_t lastCameraMs = 0;
+    uint32_t lastObjectMs = 0;
     // Last values written by SendPedSync (desktop CClientPed::m_LastSyncedData, SLastSyncedPedData).
     struct PedLastSynced {
         float x = 0, y = 0, z = 0;
@@ -1067,6 +1070,44 @@ struct NeonJoinClient::Impl {
     // vehicle is written only when a field changed (bSyncVehicle). All changed vehicles go in one
     // packet 56, unreliable sequenced. A vehicle seen for the first time sends its full state.
     // Derailed, in-water and trailer fields have no verified Android source yet.
+    // CNetAPI::IsCameraSyncNeeded + WriteCameraSync (CNetAPI.cpp:561-571, 2036-2073).
+    void SendCameraSyncOutbound() {
+        if (!net || !net->IsConnected()) return;
+        const uint32_t now = NowMs();
+        const uint32_t camIntervalMs =
+            static_cast<uint32_t>(WorldRPG::ServerWorld::GetSyncIntervals().camSync);
+        if (now - lastCameraMs < camIntervalMs) return;
+        lastCameraMs = now;
+        float x = 0, y = 0, z = 0, lx = 0, ly = 0, lz = 0;
+        if (WorldRPG::Game::CopyScriptCamera(x, y, z, lx, ly, lz)) {
+            WorldRPG::CorePackets::SendCameraSync(true, x, y, z, lx, ly, lz, 0);
+            return;
+        }
+        const uint32_t local = WorldRPG::ServerWorld::LocalPlayer();
+        WorldRPG::CorePackets::SendCameraSync(false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, local);
+    }
+
+    // CObjectSync::DoPulse / Update / WriteObjectInformation (CObjectSync.cpp:54-70, 203-275).
+    void SendObjectSyncOutbound() {
+        if (!net || !net->IsConnected()) return;
+        const uint32_t now = NowMs();
+        const uint32_t objectIntervalMs =
+            static_cast<uint32_t>(WorldRPG::ServerWorld::GetSyncIntervals().objectSync);
+        if (now - lastObjectMs < objectIntervalMs) return;
+        lastObjectMs = now;
+        uint32_t ids[48];
+        const size_t count = WorldRPG::ServerWorld::CopyHostedObjectIds(ids, 48);
+        for (size_t i = 0; i < count && i < 48; ++i) {
+            WorldRPG::ServerWorld::ObjectFields fields;
+            if (!WorldRPG::ServerWorld::CopyObjectFields(ids[i], fields)) continue;
+            WorldRPG::CorePackets::SendObjectSync(
+                ids[i], WorldRPG::ServerWorld::SyncTimeContext(ids[i]),
+                true, fields.x, fields.y, fields.z,
+                true, fields.rotX, fields.rotY, fields.rotZ,
+                true, fields.health);
+        }
+    }
+
     void SendUnoccupiedVehicleSync() {
         if (!net || !net->IsConnected()) return;
         const uint32_t now = NowMs();
@@ -1508,7 +1549,7 @@ bool NeonJoinClient::Begin(RakNetWrapper& net, const std::string& nickname, cons
     pImpl_->pendingZeroVelocity = pImpl_->pureSyncSentThisPulse = false;
     pImpl_->lastPureX = pImpl_->lastPureY = 0.f;
     pImpl_->hasLastPure = false;
-    pImpl_->lastSyncMs = pImpl_->lastKeyMs = pImpl_->lastPedMs = pImpl_->lastUnoccupiedMs = 0;
+    pImpl_->lastSyncMs = pImpl_->lastKeyMs = pImpl_->lastPedMs = pImpl_->lastUnoccupiedMs = pImpl_->lastCameraMs = pImpl_->lastObjectMs = 0;
     pImpl_->lastPed.clear();
     pImpl_->lastUnoccupied.clear();
     pImpl_->pendingChat.clear();
@@ -1661,6 +1702,9 @@ void NeonJoinClient::Pulse() {
             }
             d.SendPedSync();
             d.SendUnoccupiedVehicleSync();
+            d.SendCameraSyncOutbound();
+            d.SendObjectSyncOutbound();
+            WorldRPG::CorePackets::PulseAntiCheat();
             d.SendVehicleInOut();
             d.SendPedWasted();
             if (!d.pendingChat.empty() && SendChatLine(*d.net, d.pendingChat)) d.pendingChat.clear();

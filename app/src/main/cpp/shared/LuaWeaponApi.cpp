@@ -3,6 +3,7 @@
 
 #include "LuaVMStub.h"
 #include "LuaApiExtra.h"
+#include "CorePackets.h"
 #include "ServerWorld.h"
 #include "WorldNativeBridge.h"
 #include "ClientWeapon.h"
@@ -495,11 +496,19 @@ bool TargetPosition(uint32_t id, int bone, Weapons::Vec3& out) {
 }
 
 void FireInstantHit(const Weapons::Weapon& weapon, const Weapons::Vec3& origin, const Weapons::Vec3& target, bool fixed) {
-    if (g_diagWeaponHit) return;
-    g_diagWeaponHit = true;
-    LUA_LOGE("DIAG fireWeapon: CWeapon::FireInstantHit is not ported; weapon %u type %d from %.1f,%.1f,%.1f to %.1f,%.1f,%.1f%s",
-             weapon.id, weapon.type, origin.x, origin.y, origin.z, target.x, target.y, target.z,
-             fixed ? " (fixed target: heading only)" : "");
+    // CNetAPI::SendBulletSyncCustomWeaponFire (CNetAPI.cpp:2416-2430): server weapons only
+    // (local createWeapon entities are skipped). Types 22-34 match HasWeaponBulletSync.
+    if (weapon.id < kFirstLocalWeapon && weapon.type >= 22 && weapon.type <= 34) {
+        static uint8_t order = 0;
+        CorePackets::SendWeaponBulletSync(weapon.id, origin.x, origin.y, origin.z,
+                                          target.x, target.y, target.z, order++);
+    }
+    if (!g_diagWeaponHit) {
+        g_diagWeaponHit = true;
+        LUA_LOGE("DIAG fireWeapon: CWeapon::FireInstantHit is not ported; weapon %u type %d from %.1f,%.1f,%.1f to %.1f,%.1f,%.1f%s",
+                 weapon.id, weapon.type, origin.x, origin.y, origin.z, target.x, target.y, target.z,
+                 fixed ? " (fixed target: heading only)" : "");
+    }
 }
 
 Weapons::Hooks MakeHooks() {

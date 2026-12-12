@@ -175,6 +175,8 @@ bool SendObjectSync(uint32_t objectId, uint8_t timeContext, bool hasPos, float x
                     bool hasRot, float rx, float ry, float rz, bool hasHealth, float health);
 // PACKET_ID_PLAYER_TRANSGRESSION (91): CClientGame::DoPulse (CClientGame.cpp:1248-1256).
 bool SendPlayerTransgression(uint32_t level, const std::string& message);
+// CClientGame::DoPulse anti-cheat / diagnostic path (CClientGame.cpp:1235-1283).
+void PulseAntiCheat();
 // PACKET_ID_PLAYER_DIAGNOSTIC (92): CClientGame::DoPulse (CClientGame.cpp:1278-1283).
 bool SendPlayerDiagnostic(const std::string& message);
 // PACKET_ID_PLAYER_SCREENSHOT (94): CClientGame::TakePlayerScreenShot (CClientGame.cpp:7260-7272).
