@@ -733,9 +733,16 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeInit(JNIEnv* env, jobject
             }
         } else if (state == JoinState::Failed) {
             // Desktop ~CClientGame / CCore::RemoveMessageBox path: never leave the screen over an error.
+            // Post-join SERVER_DISCONNECTED / transport loss must tear the session down (investigation CD09 gap).
             WorldRPG::ConnectionLoading::End();
             WorldRPG::ConnectionLoading::Flush();
             WorldRPG::Controls::ResetAll();
+            if (g_state && g_state->network) g_state->network->StopNetwork();
+            WorldRPG::ServerWorld::ResetSession();
+            WorldRPG::RemoteVehicle::ResetSession();
+            WorldRPG::Game::RequestRemoteReset();
+            WorldRPG::Script::ActiveVmResetSession();
+            g_sessionOpened = false;
             PostConnectionState(false, detail);
         }
     });

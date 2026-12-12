@@ -4034,8 +4034,11 @@ void VehicleRpcSetTrainDirection(uint32_t id, bool clockwise) {
 
 void VehicleRpcSetTrainSpeed(uint32_t id, float speed) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].trainSpeed = speed;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].trainSpeed = speed;
+    }
+    WorldNative::SetTrainSpeed(id, speed);
 }
 
 void VehicleRpcSetTrainTrack(uint32_t id, uint8_t track) {
@@ -4426,6 +4429,11 @@ void VehicleCopyOutboundSyncState(uint32_t id, VehicleOutboundSyncState& out) {
             for (int i = 0; i < 4; ++i) {
                 out.doorRatio[i] = std::max(0.f, std::min(1.f, f.doorRatio[i + 2]));
             }
+            out.trainPosition = f.trainPosition;
+            out.trainSpeed = f.trainSpeed;
+            out.trainDirection = f.trainDirection;
+            out.trainTrack = f.trainTrack;
+            out.towed = f.towed;
         }
     }
     out.onFire = IsElementOnFireFlag(id);

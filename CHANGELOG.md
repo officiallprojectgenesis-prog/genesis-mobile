@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed — behavioural parity area pass 3 (vehicle puresync, ENTITY_ADD, disconnect)
+
+- **Vehicle pure-sync trains / trailers / custom models**: `WriteDriverPuresync` writes the train block (position, direction, speed, track) between position and camera and the trailer/carriage chain from Lua tow links; `SendDriverPuresync` no longer falls back to on-foot for trains; `ResolveVehicleSyncModel` maps non-stock ids to the RPC 221 parent (`VehicleSync.cpp`, `NeonJoinProtocol.cpp`, `EngineModelLoader.cpp`, `CNetAPI.cpp:1625-1721`). Goggles and heli searchlight still fixed false (no verified sample). Not yet run on a device.
+- **SET_GRAVITY**: writes the verified `libGTASA+0x3A0B64` float on the game thread (`WorldNativeHooks.cpp`, `GTASAOffsets.h`). Plate, handling and traffic lights stay Lua-only (no WorldNative setter). Train speed RPC also calls `WorldNative::SetTrainSpeed`.
+- **ENTITY_ADD**: moving-object `CPositionRotationAnimation` is stored and applied via `ServerMoveObject`; broken objects call `ServerBreakObject`; path-node rotation is kept on the visual; 2D colshape z=0 matches desktop `SPATIAL_2D_Z`. Buildings still lack `CClientBuilding`. Not yet run on a device.
+- **Post-join disconnect**: `JoinState::Failed` stops the network and runs `ResetSession` / remote reset / VM reset (`JNI_OnLoad.cpp`). Latent HEAD drops when the resource net id is not running (`CorePackets.cpp`). Clothing native apply and fuller `getPedMoveState` task hooks remain open. Bitstream `0x003D` still deferred.
+
 ### Fixed — behavioural parity area pass 2 (keysync, vehicle flags, native RPCs)
 
 - **Keysync fixed controls**: on-foot / driver `LeftShoulder1`, `ButtonTriangle`, and on-foot `PedWalk` from `Controls::IsForcedDigitalOn` (+ `CPad::GetExitVehicle` for triangle); driver keysync `bIsDucked` / `bIsChoking` from `PedQueries`; hydraulics `RightStickX/Y` from `CPad` NewState (+4/+6) when upgrade 1087 is present (`NeonJoinProtocol.cpp`, `GameEngine.cpp`, `VehicleSync.cpp`, `CNetAPI.cpp:729-828`, `CClientPad.cpp:240-260`). Not yet run on a device.

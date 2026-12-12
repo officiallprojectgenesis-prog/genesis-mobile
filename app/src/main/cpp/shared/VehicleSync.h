@@ -185,12 +185,18 @@ struct DriverPuresyncIn {
     uint32_t damagerId = 0xFFFFFFFFu;
     uint8_t damageBodyPart = 3;  // ePedPieceTypes (torso..head)
     uint8_t damageWeapon = 0;    // 6-bit weapon type
+    // Train block (CNetAPI.cpp:1643-1654), written between position and camera when IsTrainModel.
+    float trainPosition = 0.f;
+    float trainSpeed = 0.f;
+    bool trainDirection = false;
+    uint8_t trainTrack = 0;
+    // Trailer / next-carriage chain (CNetAPI.cpp:1694-1721).
+    std::vector<TrailerPose> trailers;
 };
 
 // Writes the occupant body of packet 33 (desktop CNetAPI::WriteVehiclePuresync), field by field in
 // the order the server reader CVehiclePuresyncPacket::Read consumes it. The caller writes the packet id
-// (33) first. Returns false without writing when the body cannot match the reader: train models (the
-// train block is not ported), or missing fields for the requested weapon form.
+// (33) first. Returns false without writing when the weapon form cannot match the reader.
 bool WriteDriverPuresync(WorldRPG::Net::BitStreamWriter& writer, const DriverPuresyncIn& in);
 
 // Input for PLAYER_KEYSYNC (packet 31) from a driver or passenger to the server.

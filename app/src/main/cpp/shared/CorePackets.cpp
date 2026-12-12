@@ -1,4 +1,5 @@
 #include "CorePackets.h"
+#include "ResourceLoader.h"
 #include "AntiCheatValidator.h"
 #include "WorldNativeBridge.h"
 
@@ -991,6 +992,16 @@ bool HandleLatentTransfer(const uint8_t* body, size_t length, size_t bits, const
             if (finalSize > kLatentMaxSize) {
                 LUA_LOGE("DIAG LATENT_TRANSFER: finalSize %u exceeds limit", finalSize);
                 return false;
+            }
+            // Desktop CLatentReceiver drops the transfer when the resource is gone (CLatentReceiver.cpp:66-195).
+            if (resourceNetId != 0xFFFFu) {
+                WorldRPG::Script::ResourceLoader::ResourceView view;
+                if (!WorldRPG::Script::ResourceLoader::CopyResourceByNet(resourceNetId, view) ||
+                    view.state == "stopping" || view.state.empty()) {
+                    LUA_LOGE("DIAG LATENT_TRANSFER: resource netId=%u not running (state=%s); HEAD dropped",
+                             static_cast<unsigned>(resourceNetId), view.state.c_str());
+                    return false;
+                }
             }
             g_latentRx.started = true;
             g_latentRx.id = usId;

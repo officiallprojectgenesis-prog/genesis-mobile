@@ -137,6 +137,12 @@ struct VehicleOutboundSyncState {
     float turretV = 0.f;
     uint16_t adjustable = 0;
     float doorRatio[4] = {0.f, 0.f, 0.f, 0.f}; // doors 2..5
+    // Train / tow chain for WriteVehiclePuresync (CNetAPI.cpp:1643-1721).
+    float trainPosition = 0.f;
+    float trainSpeed = 0.f;
+    bool trainDirection = false;
+    uint8_t trainTrack = 0;
+    uint32_t towed = 0;  // next carriage or real towed vehicle ElementID
 };
 void VehicleCopyOutboundSyncState(uint32_t id, VehicleOutboundSyncState& out);
 

@@ -166,6 +166,20 @@ struct VehicleSpawn {
     std::vector<SirenPoint> sirenPoints;
 };
 
+
+// ENTITY_ADD moving-object animation (CPositionRotationAnimation::FromBitStream).
+struct ObjectMoveSpawn {
+    float sourcePos[3] = {}, sourceRot[3] = {};
+    float targetPos[3] = {}, targetRot[3] = {};
+    bool deltaRotation = false;
+    int easing = 0;
+    float period = 0.3f;
+    float amplitude = 1.f;
+    float overshoot = 1.70158f;
+    uint32_t elapsedMs = 0;
+    uint32_t totalMs = 0;
+};
+
 struct Visual {
     std::shared_ptr<WaterPolygon> water;
     uint64_t generation = 0, shapeRevision = 0;
@@ -225,6 +239,7 @@ struct Visual {
     std::shared_ptr<const WeaponSpawn> weapon;
     std::shared_ptr<const TeamSpawn> team;
     std::shared_ptr<const VehicleSpawn> vehicle;
+    std::shared_ptr<const ObjectMoveSpawn> objectMove;
 };
 
 struct Datum {

@@ -142,11 +142,17 @@ bool ReadPathNode(Net::BitStreamReader& reader, const EntityCommon& common, Visu
     visual.x = px;
     visual.y = py;
     visual.z = pz;
+    visual.rotX = rx;
+    visual.rotY = ry;
+    visual.heading = rz;
     int32_t time = 0;
     uint8_t style = 0;
     uint32_t nextNode = 0;
     if (!reader.Read(time) || !reader.Read(style) || !ReadElementId(reader, nextNode)) ENTITY_BODY_FAIL();
     (void)common;
+    (void)time;
+    (void)style;
+    (void)nextNode;
     return true;
 }
 
@@ -244,6 +250,7 @@ bool ReadColshape(Net::BitStreamReader& reader, const EntityCommon& common, Visu
             DIAG("ENTITY_ADD colshape unknown shape=%u id=%u bit=%zu", static_cast<unsigned>(shape), common.id, reader.GetReadOffsetBits());
             ENTITY_BODY_FAIL();
     }
+    // Desktop CClientColCircle/Rectangle/Polygon force SPATIAL_2D_Z (0) (CClientSpatialDatabase.h:16).
     if (shape == kColshapeCircle || shape == kColshapeRectangle || shape == kColshapePolygon) visual.z = 0.f;
     visual.colshape = std::move(geometry);
     return true;

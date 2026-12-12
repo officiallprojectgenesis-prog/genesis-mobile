@@ -803,7 +803,9 @@ int l_setGravity(lua_State* L) {
         return 1;
     }
     g_gravity = gravity;
-    Diag(g_diagGravity, "DIAG setGravity: CGame::SetGravity is not hooked; the value is stored");
+    if (!WorldNative::SetGravity(gravity)) {
+        Diag(g_diagGravity, "DIAG setGravity: verified gravity float at libGTASA+0x3A0B64 was not written; the value is stored");
+    }
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2027,7 +2029,9 @@ void RpcSetMinuteDuration(uint32_t milliseconds) {
 
 void RpcSetGravity(float gravity) {
     g_gravity = gravity;
-    Diag(g_diagGravity, "DIAG SET_GRAVITY: CMultiplayer::SetGlobalGravity is not hooked; the value is stored");
+    if (!WorldNative::SetGravity(gravity)) {
+        Diag(g_diagGravity, "DIAG SET_GRAVITY: verified gravity float at libGTASA+0x3A0B64 was not written; the value is stored");
+    }
 }
 
 void RpcSetGameSpeed(float speed) {

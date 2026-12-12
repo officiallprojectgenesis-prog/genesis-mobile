@@ -24,6 +24,9 @@
 // CPositionRotationAnimation::FromBitStream (Shared/animation/CPositionRotationAnimation.cpp, 111-176).
 
 #include "EntityAddTypes.h"
+#include <cstring>
+#include <string>
+#include <vector>
 #include "EntitySyncReaders.h"
 
 namespace WorldRPG::Entity {
@@ -35,31 +38,53 @@ constexpr uint8_t kTargetVector = 0;    // eTargetType (CClientWeapon.h)
 constexpr uint8_t kTargetEntity = 1;
 constexpr uint8_t kTargetFixed = 2;
 
-// CPositionRotationAnimation::FromBitStream, consumed without storing: no animation runs on this side yet.
-bool SkipPositionRotationAnimation(Net::BitStreamReader& reader) {
+// CPositionRotationAnimation::FromBitStream (CPositionRotationAnimation.cpp:111-178).
+bool ReadPositionRotationAnimation(Net::BitStreamReader& reader, ObjectMoveSpawn& move) {
     bool resumeMode = false;
     if (!ReadFlag(reader, resumeMode)) return false;
-    uint32_t duration = 0;
-    if (!ReadCompressed(reader, 4, duration)) return false;          // ulElaspedTime or ulDuration
-    if (resumeMode && !ReadCompressed(reader, 4, duration)) return false;  // ulTimeLeft
+    uint32_t first = 0;
+    if (!ReadCompressed(reader, 4, first)) return false;
+    if (resumeMode) {
+        uint32_t left = 0;
+        if (!ReadCompressed(reader, 4, left)) return false;
+        move.elapsedMs = first;
+        move.totalMs = first + left < first ? 0xFFFFFFFFu : first + left;
+    } else {
+        move.elapsedMs = 0;
+        move.totalMs = first;
+    }
 
-    float fx = 0, fy = 0, fz = 0;
-    float rx = 0, ry = 0, rz = 0;
-    if (!ReadPosition(reader, fx, fy, fz) || !reader.Read(rx) || !reader.Read(ry) || !reader.Read(rz)) return false;
+    if (!ReadPosition(reader, move.sourcePos[0], move.sourcePos[1], move.sourcePos[2])) return false;
+    if (!reader.Read(move.sourceRot[0]) || !reader.Read(move.sourceRot[1]) || !reader.Read(move.sourceRot[2])) return false;
 
     bool deltaRotation = false;
-    if (!ReadPosition(reader, fx, fy, fz) || !ReadFlag(reader, deltaRotation)) return false;
-    if (!reader.Read(rx) || !reader.Read(ry) || !reader.Read(rz)) return false;
+    if (!ReadPosition(reader, move.targetPos[0], move.targetPos[1], move.targetPos[2]) || !ReadFlag(reader, deltaRotation))
+        return false;
+    move.deltaRotation = deltaRotation;
+    if (!reader.Read(move.targetRot[0]) || !reader.Read(move.targetRot[1]) || !reader.Read(move.targetRot[2])) return false;
 
-    // SizeType = unsigned short length, then the easing name bytes.
     uint16_t easingLength = 0;
     if (!reader.Read(easingLength)) return false;
-    if (!SkipBytes(reader, easingLength)) return false;
+    if (static_cast<size_t>(easingLength) * 8 > reader.GetRemainingBits()) return false;
+    std::vector<uint8_t> name(easingLength);
+    if (easingLength && !reader.ReadBits(name.data(), static_cast<size_t>(easingLength) * 8)) return false;
+    const std::string easing(name.begin(), name.end());
+    // Indices match Script::EasingTypeFromName / CEasingCurve (0 = Linear).
+    static const char* kEasing[] = {
+        "Linear", "InQuad", "OutQuad", "InOutQuad", "OutInQuad", "InElastic", "OutElastic", "InOutElastic",
+        "OutInElastic", "InBack", "OutBack", "InOutBack", "OutInBack", "InBounce", "OutBounce", "InOutBounce",
+        "OutInBounce", "SineCurve", "CosineCurve"};
+    move.easing = 0;
+    for (int i = 0; i < 19; ++i) {
+        if (easing == kEasing[i]) { move.easing = i; break; }
+    }
 
-    // Easing period, amplitude and overshoot: three raw doubles (8 bytes each).
-    for (int i = 0; i < 3; ++i) {
+    for (float* slot : {&move.period, &move.amplitude, &move.overshoot}) {
         uint8_t raw[8] = {};
         if (!reader.ReadBytes(raw, sizeof(raw))) return false;
+        double value = 0;
+        std::memcpy(&value, raw, sizeof(value));
+        *slot = static_cast<float>(value);
     }
     return true;
 }
@@ -161,7 +186,11 @@ bool ReadEntityBodyObject(Net::BitStreamReader& reader, const EntityCommon& comm
 
     bool moving = false;
     if (!ReadFlag(reader, moving)) ENTITY_BODY_FAIL();
-    if (moving && !SkipPositionRotationAnimation(reader)) ENTITY_BODY_FAIL();
+    if (moving) {
+        auto move = std::make_shared<ObjectMoveSpawn>();
+        if (!ReadPositionRotationAnimation(reader, *move)) ENTITY_BODY_FAIL();
+        visual.objectMove = std::move(move);
+    }
 
     float scaleX = 1.f, scaleY = 1.f, scaleZ = 1.f;
     bool uniformScale = false;

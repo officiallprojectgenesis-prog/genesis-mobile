@@ -6,6 +6,7 @@
 #include "../shared/CorePackets.h"
 #include "../shared/ConnectionLoading.h"
 #include "../shared/LuaApiExtra.h"
+#include "../shared/EngineModelLoader.h"
 #include "../shared/ControlToggles.h"
 #include "../shared/PedQueries.h"
 #include "../shared/PlayerWeaponSync.h"
@@ -248,7 +249,8 @@ struct NeonJoinClient::Impl {
 
         WorldRPG::VehicleSync::DriverPuresyncIn in;
         in.timeContext = ServerWorld::SyncTimeContext(ServerWorld::LocalPlayer());
-        in.model = car.model;
+        // CNetAPI.cpp:1625-1629: non-stock models write the parent id.
+        in.model = WorldRPG::Script::ResolveVehicleSyncModel(car.model);
         in.position = {car.x, car.y, car.z};
         in.rotation = {car.rotX, car.rotY, car.rotZ};
         in.velocity = {car.vx, car.vy, car.vz};
@@ -265,9 +267,32 @@ struct NeonJoinClient::Impl {
         in.flags.derailed = vehState.derailed;
         in.flags.onGround = car.onGround;
         in.flags.inWater = car.inWater;
-        // Heli search light / goggles: no verified local sample yet (stay false).
+        // Heli search light / goggles: no verified CPed/CVehicle sample yet (stay false).
         in.flags.gangDriveby = localWeapon.gangDriveby && localWeapon.aim.full;
         in.flags.hasWeapon = localWeapon.valid;
+        in.trainPosition = vehState.trainPosition;
+        in.trainSpeed = vehState.trainSpeed;
+        in.trainDirection = vehState.trainDirection;
+        in.trainTrack = vehState.trainTrack;
+        // Trailer / next-carriage chain (CNetAPI.cpp:1694-1721) from Lua tow/train links.
+        {
+            uint32_t next = vehState.towed;
+            for (unsigned n = 0; n < WorldRPG::VehicleSync::kMaxTrailers && next != 0 && next != 0xFFFFFFFFu; ++n) {
+                WorldRPG::VehicleSync::TrailerPose pose;
+                pose.id = next;
+                WorldRPG::ServerWorld::ActorSpawn vis;
+                if (ServerWorld::CopyVisual(next, vis)) {
+                    pose.position = {vis.x, vis.y, vis.z};
+                    constexpr float kRadToDeg = 57.2957795f;
+                    pose.rotation = {vis.rotX, vis.rotY, vis.heading * kRadToDeg};
+                }
+                in.trailers.push_back(pose);
+                WorldRPG::Script::VehicleOutboundSyncState nextState;
+                WorldRPG::Script::VehicleCopyOutboundSyncState(next, nextState);
+                if (nextState.towed == 0 || nextState.towed == next) break;
+                next = nextState.towed;
+            }
+        }
         in.weapon = localWeapon;
         in.turretX = vehState.turretH;
         in.turretY = vehState.turretV;
@@ -285,7 +310,7 @@ struct NeonJoinClient::Impl {
         in.keys.buttonSquare = car.brake != 0;
         in.keys.rightShoulder1 = car.handBrake || (localWeapon.gangDriveby && localWeapon.aiming);
         in.keys.buttonCircle = car.fire || car.firePress;
-        in.flags.aircraft = WorldRPG::Entity::VehicleModels::IsPlaneOrHeliModel(car.model);
+        in.flags.aircraft = WorldRPG::Entity::VehicleModels::IsPlaneOrHeliModel(static_cast<uint32_t>(in.model));
         in.keys.shockButtonL = car.horn;           // ShockButtonL, horn
         in.keys.leftShoulder1 = Controls::IsForcedDigitalOn(Controls::Gta::VehicleSecondaryFire) ||
                                 Controls::IsForcedDigitalOn(Controls::Gta::Action);
@@ -544,8 +569,8 @@ struct NeonJoinClient::Impl {
         if (now - lastSyncMs < pureIntervalMs) return;
         // In a mapped car the driver sends packet 33 instead (SendDriverPuresync); on foot, packet 32 below.
         WorldRPG::Game::LocalCarState car;
-        // Packet 33's train block still requires native train data. Keep its existing on-foot fallback.
-        if (WorldRPG::Game::CopyLocalCar(car) && !Entity::VehicleModels::IsTrainModel(car.model)) {
+        // Packet 33 including the train block (CNetAPI.cpp:1643-1654) from Lua outbound train state.
+        if (WorldRPG::Game::CopyLocalCar(car)) {
             // Only the car the server seated us in. GTA can place the ped in a car before the server confirms it
             // (request pending, refused or jacked); the desktop sends the on-foot sync then.
             if (ConfirmedSeat(info.localPlayerId, car)) {
@@ -1285,22 +1310,11 @@ struct NeonJoinClient::Impl {
         }
         WorldRPG::Game::LocalVehicleEvent ev;
         while (g_inOutPending == VehicleInOutPending::None && WorldRPG::Game::ConsumeLocalVehicleEvent(ev)) {
-            // DIAG: trains are not requested. Once the server seats the ped it expects packet 33 with the train block
-            // (CNetAPI::WriteVehiclePuresync, CNetAPI.cpp 1643-1654: train position, direction, speed, track), and no
-            // hook samples those from CTrain yet. A seated ped without packet 33 sends nothing the server relays, so
-            // other players would see it frozen where it boarded. Unrequested, the server keeps the ped on foot and
-            // relays the on-foot sync that SendPureSync falls back to. The leave is skipped too: no seat was taken.
             uint32_t seatedVehicle = 0;
             uint8_t seatedIndex = 0;
             const bool seated = RemoteVehicle::FindOccupant(info.localPlayerId, seatedVehicle, seatedIndex);
             if ((ev.entered && seated && seatedVehicle == ev.vehicleId && seatedIndex == ev.seat) ||
                 (!ev.entered && (!seated || seatedVehicle != ev.vehicleId || seatedIndex != ev.seat))) continue;
-            const int evModel = WorldRPG::ServerWorld::ModelOf(ev.vehicleId);
-            if (evModel >= 0 && WorldRPG::Entity::VehicleModels::IsTrainModel(static_cast<uint32_t>(evModel))) {
-                JOIN_LOGI("DIAG VehInOut: %s train veh=%u model=%d not sent (train puresync block missing)",
-                          ev.entered ? "request_in for" : "request_out for", ev.vehicleId, evModel);
-                continue;
-            }
             BitStreamWriter w;
             w.Write(static_cast<uint8_t>(58));  // PACKET_ID_VEHICLE_INOUT (Shared/sdk/net/Packets.h:96)
             WriteFieldLsb(w, info.localPlayerId & 0x1FFFFu, NEON_ELEMENT_ID_BITS);

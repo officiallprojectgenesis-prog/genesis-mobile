@@ -2,6 +2,7 @@
 
 #include "GameEngine.h"
 #include "GameTasks.h"
+#include "../hook/MemoryPatcher.h"
 #include "WorldObjects.h"
 #include "../shared/EngineWorld.h"
 #include "../shared/ServerWorld.h"
@@ -1161,6 +1162,19 @@ bool NativeBreakObject(uint32_t id) {
     });
     return true;
 }
+
+bool NativeSetGravity(float gravity) {
+    // GTASAOffsets.h: verified Gravity float at libGTASA+0x3A0B64 (v2.10).
+    GameTasks::Defer([gravity]() {
+        const uintptr_t base = Hook::MemoryPatcher::getLibraryBaseAddress("libGTASA.so");
+        if (!base) return true;
+        float* g = reinterpret_cast<float*>(base + 0x3A0B64);
+        if (std::isfinite(gravity)) *g = gravity;
+        return true;
+    });
+    return true;
+}
+
 
 bool NativeFxAddBlood(float x, float y, float z, float dx, float dy, float dz, int count, float brightness) {
     if (!g_fx || !g_fxBlood) return false;
@@ -2916,6 +2930,7 @@ void InstallWorldNativeHooks(void* gtasaHandle) {
     hooks.testLineAgainstWater = &NativeTestLineAgainstWater;
     hooks.setWorldWaterLevel = &NativeSetWorldWaterLevel;
     hooks.breakObject = &NativeBreakObject;
+    hooks.setGravity = &NativeSetGravity;
     hooks.setPlayerMoney = &NativeSetPlayerMoney;
     hooks.getPedBonePosition = &NativeGetPedBonePosition;
     hooks.getElementBoneMatrix = &NativeGetElementBoneMatrix;

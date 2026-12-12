@@ -447,8 +447,8 @@ bool WriteUnoccupiedEntry(Writer& w, const UnoccupiedUpdate& in) {
 // (Server/.../packets/CVehiclePuresyncPacket.cpp Read, 48-600). The server reader wins where they differ.
 bool WriteDriverPuresync(Writer& w, const DriverPuresyncIn& in) {
     const uint32_t model = static_cast<uint32_t>(in.model);
-    // Refuse before writing anything: the reader would expect a train block or a weapon block here.
-    if (in.seat > 15 || VM::IsTrainModel(model)) return false;
+    // Refuse before writing anything when the weapon form cannot match the reader.
+    if (in.seat > 15) return false;
     if (in.flags.hasWeapon && (!in.weapon.valid || in.weapon.slot >= in.weapon.totalBySlot.size() ||
         (in.flags.gangDriveby && PlayerWeaponSync::SlotHasAmmo(in.weapon.slot) && !in.weapon.aim.full))) return false;
 
@@ -456,11 +456,19 @@ bool WriteDriverPuresync(Writer& w, const DriverPuresyncIn& in) {
     w.Write(in.timeContext);
     WriteFullKeys(w, in.keys);
 
-    // Model id as a 32-bit int (CNetAPI 1632; reader 85).
+    // Model id as a 32-bit int (CNetAPI 1632; reader 85). Parent id already resolved by the caller for custom models.
     w.Write(static_cast<int32_t>(in.model));
 
     // SPositionSync(false): fixed24 x, fixed24 y, float z (CNetAPI 1639; reader 91-93).
     WriteVec3Position(w, in.position);
+
+    // Train block between position and camera (CNetAPI 1643-1654; CVehiclePuresyncPacket::Read 101-118).
+    if (VM::IsTrainModel(model)) {
+        w.Write(in.trainPosition);
+        WriteFlag(w, in.trainDirection);
+        w.Write(in.trainSpeed);
+        w.Write(in.trainTrack);
+    }
 
     // Camera orientation (CNetAPI 1657 WriteCameraOrientation; reader 118 ReadCameraOrientation).
     WriteCameraOrientation(w, in.cameraRotZ, in.cameraRotX);
@@ -471,6 +479,14 @@ bool WriteDriverPuresync(Writer& w, const DriverPuresyncIn& in) {
         WriteVelocity(w, in.velocity);
         WriteVelocity(w, in.turnVelocity);
         WriteVehicleHealth(w, in.vehicleHealth);
+        // Trailer / next-carriage chain (CNetAPI 1694-1721).
+        const size_t trailerCount = std::min(in.trailers.size(), static_cast<size_t>(kMaxTrailers));
+        for (size_t i = 0; i < trailerCount; ++i) {
+            WriteFlag(w, true);
+            WriteElementId(w, in.trailers[i].id);
+            WriteVec3Position(w, in.trailers[i].position);
+            WriteVec3Rotation(w, in.trailers[i].rotation);
+        }
         WriteFlag(w, false);  // end of trailer chain
     }
 

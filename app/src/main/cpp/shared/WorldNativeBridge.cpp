@@ -200,6 +200,10 @@ bool SetWorldWaterLevel(float height, bool reset) {
     return g_hooks.setWorldWaterLevel ? g_hooks.setWorldWaterLevel(height, reset) : false;
 }
 
+bool SetGravity(float gravity) {
+    return g_hooks.setGravity ? g_hooks.setGravity(gravity) : false;
+}
+
 bool BreakObject(uint32_t id) {
     return g_hooks.breakObject ? g_hooks.breakObject(id) : false;
 }

@@ -86,6 +86,7 @@ struct Hooks {
     bool (*testLineAgainstWater)(float x1, float y1, float z1, float x2, float y2, float z2,
                                  float& ox, float& oy, float& oz) = nullptr;
     bool (*setWorldWaterLevel)(float height, bool reset) = nullptr;
+    bool (*setGravity)(float gravity) = nullptr;
     bool (*breakObject)(uint32_t id) = nullptr;
 
     // Player, Ped, Entity, and Vehicle native hooks (all game-thread safe).
@@ -241,6 +242,7 @@ bool GetWaterLevel(float x, float y, float z, bool ignoreWaves, float& outHeight
 bool TestLineAgainstWater(float x1, float y1, float z1, float x2, float y2, float z2,
                           float& ox, float& oy, float& oz);
 bool SetWorldWaterLevel(float height, bool reset);
+bool SetGravity(float gravity);
 bool BreakObject(uint32_t id);
 
 bool SetPlayerMoney(int32_t amount, bool instant);

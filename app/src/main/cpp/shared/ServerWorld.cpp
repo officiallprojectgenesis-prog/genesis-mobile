@@ -2,6 +2,7 @@
 #include "CorePackets.h"
 #include "EngineRenderer.h"
 #include "LuaApiExtra.h"
+#include "LuaWorldObjectApi.h"
 #include "ServerWorld.h"
 #include "ServerRpc.h"
 #include "WorldObjectFeed.h"
@@ -1477,6 +1478,12 @@ void OnEntityAdd(const uint8_t* body, size_t length, size_t bits) {
         bool engineOn = false;
     };
     std::vector<VehicleHydrate> vehicleHydrates;
+    struct ObjectApply {
+        uint32_t id = 0;
+        bool broken = false;
+        std::shared_ptr<const ObjectMoveSpawn> move;
+    };
+    std::vector<ObjectApply> objectApplies;
     for (auto& [common, visual] : batch.entities) {
         if (common.id == 0 || common.id == 0xFFFFFFFFu) continue;
         for (auto& [key, value] : common.customData) dataChanges.push_back(ChangeData(common.id, key, &value));
@@ -1485,6 +1492,13 @@ void OnEntityAdd(const uint8_t* body, size_t length, size_t bits) {
         visual.dimension = static_cast<uint16_t>(common.dimension);
         if (common.type != kTypePlayer) Remember(common.id, visual);
         if (visual.vehicle) vehicleHydrates.push_back({common.id, visual.vehicle, visual.vehicleFrozen, visual.vehicleEngineOn});
+        if (common.type == kTypeObject || common.type == 3) {
+            ObjectApply apply;
+            apply.id = common.id;
+            apply.broken = visual.objectBroken;
+            apply.move = visual.objectMove;
+            if (apply.broken || apply.move) objectApplies.push_back(std::move(apply));
+        }
         if (visual.ped && visual.ped->vehicleId != 0xFFFFFFFFu)
             seats.push_back({common.id, visual.ped->vehicleId, visual.ped->seat});
         Attachment attachment;
@@ -1524,6 +1538,27 @@ void OnEntityAdd(const uint8_t* body, size_t length, size_t bits) {
     for (const auto& seat : seats) {
         RemoteVehicle::SetOccupant(seat.ped, seat.vehicle, seat.index);
         Game::NoteRemoteSeat(seat.ped, seat.vehicle, seat.index);
+    }
+    for (const auto& apply : objectApplies) {
+        if (apply.move) {
+            Script::ServerObjectMove move;
+            for (int i = 0; i < 3; ++i) {
+                move.sourcePos[i] = apply.move->sourcePos[i];
+                move.sourceRot[i] = apply.move->sourceRot[i];
+                move.targetPos[i] = apply.move->targetPos[i];
+                move.targetRot[i] = apply.move->targetRot[i];
+            }
+            move.deltaRotation = apply.move->deltaRotation;
+            move.easing = apply.move->easing;
+            move.linear = (apply.move->easing == 0);
+            move.period = apply.move->period;
+            move.amplitude = apply.move->amplitude;
+            move.overshoot = apply.move->overshoot;
+            move.elapsedMs = apply.move->elapsedMs;
+            move.totalMs = apply.move->totalMs;
+            Script::ServerMoveObject(apply.id, move);
+        }
+        if (apply.broken) Script::ServerBreakObject(apply.id);
     }
     DIAG("ENTITY_ADD stored %zu/%u", batch.entities.size(), static_cast<unsigned>(count));
     FireDataChanges(dataChanges);

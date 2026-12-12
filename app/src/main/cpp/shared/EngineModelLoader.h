@@ -35,6 +35,10 @@ bool NativeFreeModel(int id);
 bool NativeBindServerModel(uint16_t logicalId, int parentId, uint8_t type, const std::string& name);
 bool NativeFreeServerModel(uint16_t logicalId);
 int NativeResolveServerModel(uint16_t logicalId);  // native id or -1
+// Parent GTA model for a server logical id (RPC 221), or -1.
+int NativeServerModelParent(uint16_t logicalId);
+// For outbound vehicle sync: map a non-stock model id to its parent (400-611), else return model.
+int ResolveVehicleSyncModel(int model);
 
 
 } // namespace WorldRPG::Script

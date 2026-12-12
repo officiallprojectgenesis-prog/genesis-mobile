@@ -253,6 +253,7 @@ struct ModelAssets {
 thread_local std::unordered_map<std::uint16_t, ModelAssets> modelAssets;
 std::unordered_map<int, void*> customModels;  // engineRequestModel slots this client owns
 std::unordered_map<std::uint16_t, int> serverLogicalModels;  // RPC 221 logical → native slot
+std::unordered_map<std::uint16_t, int> serverLogicalParents;  // RPC 221 logical → parent GTA model
 thread_local std::unordered_set<std::uint16_t> pendingRefreshes;
 thread_local bool refreshQueued = false;
 thread_local const std::vector<ImportedTxd>* currentTextures = nullptr;
@@ -618,8 +619,12 @@ bool NativeFreeModel(int id) {
         customModels.erase(found);
         modelAssets.erase(static_cast<std::uint16_t>(id));
         for (auto it = serverLogicalModels.begin(); it != serverLogicalModels.end();) {
-            if (it->second == id) it = serverLogicalModels.erase(it);
-            else ++it;
+            if (it->second == id) {
+                serverLogicalParents.erase(it->first);
+                it = serverLogicalModels.erase(it);
+            } else {
+                ++it;
+            }
         }
         freed = true;
     });
@@ -635,6 +640,7 @@ bool NativeBindServerModel(uint16_t logicalId, int parentId, uint8_t /*type*/, c
     const int allocated = NativeAllocateObjectModel(parentId);
     if (allocated < 0) return false;
     serverLogicalModels[logicalId] = allocated;
+    serverLogicalParents[logicalId] = parentId;
     return true;
 }
 
@@ -643,12 +649,35 @@ bool NativeFreeServerModel(uint16_t logicalId) {
     if (found == serverLogicalModels.end()) return false;
     const int native = found->second;
     serverLogicalModels.erase(found);
+    serverLogicalParents.erase(logicalId);
     return NativeFreeModel(native);
 }
 
 int NativeResolveServerModel(uint16_t logicalId) {
     const auto found = serverLogicalModels.find(logicalId);
     return found == serverLogicalModels.end() ? -1 : found->second;
+}
+
+int NativeServerModelParent(uint16_t logicalId) {
+    const auto found = serverLogicalParents.find(logicalId);
+    return found == serverLogicalParents.end() ? -1 : found->second;
+}
+
+// CNetAPI::WriteVehiclePuresync (CNetAPI.cpp:1625-1629): non-stock ids write the parent.
+int ResolveVehicleSyncModel(int model) {
+    if (model >= 400 && model <= 611) return model;
+    if (model <= 0 || model > 65535) return model;
+    const int parent = NativeServerModelParent(static_cast<uint16_t>(model));
+    if (parent >= 400 && parent <= 611) return parent;
+    // Allocated native slot from RPC 221 may be the body model; map logical by scanning.
+    for (const auto& [logical, native] : serverLogicalModels) {
+        if (native == model) {
+            const auto pit = serverLogicalParents.find(logical);
+            if (pit != serverLogicalParents.end() && pit->second >= 400 && pit->second <= 611)
+                return pit->second;
+        }
+    }
+    return model;
 }
 
 namespace {
@@ -974,6 +1003,8 @@ bool NativeFreeModel(int) { return false; }
 bool NativeBindServerModel(uint16_t, int, uint8_t, const std::string&) { return false; }
 bool NativeFreeServerModel(uint16_t) { return false; }
 int NativeResolveServerModel(uint16_t) { return -1; }
+int NativeServerModelParent(uint16_t) { return -1; }
+int ResolveVehicleSyncModel(int model) { return model; }
 
 } // namespace WorldRPG::Script
 
