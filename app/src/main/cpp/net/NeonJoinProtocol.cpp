@@ -175,6 +175,8 @@ struct NeonJoinClient::Impl {
     std::string nickname;
     std::string password;
     std::string identityTicket;
+    std::string identityJoinSignature;
+    std::string androidJoinNonce;  // 32 raw bytes from MOD_NAME when android-required
     uint32_t deadlineMs = 0;
     uint32_t stateSinceMs = 0;  // when the current state was entered
 
@@ -1229,8 +1231,11 @@ struct NeonJoinClient::Impl {
 
     bool SendJoinData() {
         BitStreamWriter w;
-        const bool valid = BuildJoinData(info.joinProfile, nickname, password, identityTicket, w, release);
+        const bool valid = BuildJoinData(info.joinProfile, nickname, password, identityTicket, w, release,
+                                         identityJoinSignature);
         identityTicket.clear(); // Tickets are consumed once, including failed sends.
+        identityJoinSignature.clear();
+        androidJoinNonce.clear();
         if (!valid) return false;
         JOIN_LOGI("NeonJoin: sending logical packet %u profile=%s platform=android bitstream=0x30",
                   static_cast<unsigned>(w.GetData()[0]),
@@ -1280,6 +1285,17 @@ struct NeonJoinClient::Impl {
                     Fail("MOD_NAME truncated neon server id", DisconnectMessages::ProtocolError(1));
                     return;
                 }
+                // android-required servers append 32 raw nonce bytes after the server id
+                // (CGame.cpp MOD_NAME write, PR #135). Optional for other auth modes.
+                androidJoinNonce.clear();
+                if (r.GetRemainingBits() >= 32u * 8u) {
+                    std::array<uint8_t, 32> nonce{};
+                    if (!r.ReadBytes(nonce.data(), nonce.size())) {
+                        Fail("MOD_NAME truncated android join nonce", DisconnectMessages::ProtocolError(1));
+                        return;
+                    }
+                    androidJoinNonce.assign(reinterpret_cast<const char*>(nonce.data()), nonce.size());
+                }
             }
         }
 
@@ -1296,12 +1312,13 @@ struct NeonJoinClient::Impl {
         // SetRelease189Protocol peers); current servers write two.
         WorldRPG::ServerWorld::ConfigureEntityAdd(standard && release != NetcodeRelease::Release189,
                                                   standard && bsVersion >= 0x0031);
-        JOIN_LOGI("NeonJoin: MOD_NAME mod=%s bs=0x%X auth=%u",
-                  modName.c_str(), bsVersion, static_cast<unsigned>(info.authMode));
+        JOIN_LOGI("NeonJoin: MOD_NAME mod=%s bs=0x%X auth=%u joinNonce=%zu",
+                  modName.c_str(), bsVersion, static_cast<unsigned>(info.authMode), androidJoinNonce.size());
         if (info.authMode != NeonAuthMode::Disabled && identityCallback) {
             identityRequestId = ++g_identitySequence;
             SetState(JoinState::WaitingIdentity, "authorizing SA:O server connection");
-            identityCallback(identityRequestId, info.neonServerId, net->GetPeerEndpoint(), info.authMode);
+            identityCallback(identityRequestId, info.neonServerId, net->GetPeerEndpoint(), info.authMode,
+                             androidJoinNonce);
             return;
         }
         if (info.authMode == NeonAuthMode::Required) {
@@ -1500,6 +1517,8 @@ bool NeonJoinClient::Begin(RakNetWrapper& net, const std::string& nickname, cons
     pImpl_->lastKeyHeading = 0.f;
     pImpl_->bulletOrder = 0;
     pImpl_->identityTicket.clear();
+    pImpl_->identityJoinSignature.clear();
+    pImpl_->androidJoinNonce.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->info = NeonJoinInfo{};
     pImpl_->info.joinProfile = SelectJoinProfile(profile);
@@ -1537,23 +1556,32 @@ bool NeonJoinClient::CancelIdentityRequest(uint64_t requestId) {
     if (!requestId || pImpl_->state != JoinState::WaitingIdentity || pImpl_->identityRequestId != requestId) return false;
     pImpl_->identityRequestId = 0;
     pImpl_->identityTicket.clear();
+    pImpl_->identityJoinSignature.clear();
+    pImpl_->androidJoinNonce.clear();
     pImpl_->state = JoinState::Idle;
     return true;
 }
 
-bool NeonJoinClient::ProvideIdentityTicket(uint64_t requestId, const std::string& ticket, const std::string& error) {
+bool NeonJoinClient::ProvideIdentityTicket(uint64_t requestId, const std::string& ticket, const std::string& error,
+                                           const std::string& joinSignature) {
     Impl& d = *pImpl_;
     if (d.state != JoinState::WaitingIdentity || !requestId || d.identityRequestId != requestId) return false;
     if (!error.empty()) {
         d.Fail("Neon Identity authorization failed", DisconnectMessages::Plain("SA:O account", error));
     } else if (ticket.size() > 4096 || ticket.find('\0') != std::string::npos) {
         d.Fail("invalid Neon ticket length", DisconnectMessages::Plain("SA:O account", "The account service returned an invalid connection ticket."));
+    } else if (joinSignature.size() > ANDROID_JOIN_SIGNATURE_MAX || joinSignature.find('\0') != std::string::npos) {
+        d.Fail("invalid Android join signature", DisconnectMessages::Plain("SA:O account", "The Android join proof was rejected."));
+    } else if (!d.androidJoinNonce.empty() && !ticket.empty() && joinSignature.empty()) {
+        // android-required MOD_NAME nonce without a signature cannot admit the ticket (PR #135).
+        d.Fail("Android join proof missing", DisconnectMessages::Plain("SA:O account", "This server requires an Android join proof that could not be produced."));
     } else if (ticket.empty() && d.info.authMode == NeonAuthMode::Required) {
         d.Fail("required Neon ticket missing", DisconnectMessages::Plain("SA:O account", "Sign in to your SA:O account before connecting to this server."));
     } else if (!ticket.empty() && d.info.joinProfile == JoinProfile::LegacyMobile) {
         d.Fail("legacy bridge cannot carry Neon ticket", DisconnectMessages::Plain("SA:O account", "This server's legacy mobile bridge cannot carry SA:O tickets. Select Standard connection mode or ask the server owner to update the bridge."));
     } else {
         d.identityTicket = ticket;
+        d.identityJoinSignature = joinSignature;
         d.FinishJoinData();
     }
     return true;
@@ -1916,6 +1944,8 @@ void NeonJoinClient::Reset() {
     pImpl_->nickname.clear();
     pImpl_->password.clear();
     pImpl_->identityTicket.clear();
+    pImpl_->identityJoinSignature.clear();
+    pImpl_->androidJoinNonce.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->callback = {};
     pImpl_->identityCallback = {};

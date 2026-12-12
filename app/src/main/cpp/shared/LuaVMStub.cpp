@@ -350,6 +350,8 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
         }
     }
     lua_State* fromVm = Vms::MainOf(from);
+    // Desktop CMapEventManager::Call (CMapEventManager.cpp:199-272): each handler sees
+    // source (event element), this (attached element), and eventName, then restores them.
     for (int ref : order) {
         const auto live = g_dx.handlers.find(name);
         if (live == g_dx.handlers.end() || !HandlerLive(live->second, ref)) continue;
@@ -357,10 +359,12 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
         if (std::strcmp(name, "onClientRender") == 0 && WorldRPG::Debug::Flag(("nodx:" + owner + ";").c_str())) continue;
         uint16_t netId = 0;
         uint32_t generation = 0;
+        uint32_t thisElement = base;
         for (const DxRuntime::Handler& handler : copy)
             if (handler.ref == ref) {
                 netId = handler.netId;
                 generation = handler.generation;
+                thisElement = handler.element ? handler.element : base;
             }
         lua_State* T = RefVmOr(ref, fromVm);
         VmScope vm(T);
@@ -368,12 +372,19 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
         // sourceResource too (the caller set them in its own VM).
         std::optional<EventSourceScope> otherSource;
         const bool other = T != fromVm;
-        if (other) {
-            lua_getglobal(T, "source");
-            PushElement(T, base);
-            lua_setglobal(T, "source");
-            otherSource.emplace(g_dx.ownerNetId, g_dx.ownerGeneration);
-        }
+        lua_getglobal(T, "source");
+        const int oldSource = luaL_ref(T, LUA_REGISTRYINDEX);
+        lua_getglobal(T, "this");
+        const int oldThis = luaL_ref(T, LUA_REGISTRYINDEX);
+        lua_getglobal(T, "eventName");
+        const int oldEventName = luaL_ref(T, LUA_REGISTRYINDEX);
+        PushElement(T, base);
+        lua_setglobal(T, "source");
+        PushElement(T, thisElement);
+        lua_setglobal(T, "this");
+        lua_pushstring(T, name);
+        lua_setglobal(T, "eventName");
+        if (other) otherSource.emplace(g_dx.ownerNetId, g_dx.ownerGeneration);
         {
             OwnerScope scope(owner, netId, generation);
             Vms::PushRef(T, ref);
@@ -384,10 +395,16 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
                 lua_pop(T, 1);
             }
         }
-        if (other) {
-            otherSource.reset();
-            lua_setglobal(T, "source");
-        }
+        if (other) otherSource.reset();
+        lua_rawgeti(T, LUA_REGISTRYINDEX, oldSource);
+        lua_setglobal(T, "source");
+        luaL_unref(T, LUA_REGISTRYINDEX, oldSource);
+        lua_rawgeti(T, LUA_REGISTRYINDEX, oldThis);
+        lua_setglobal(T, "this");
+        luaL_unref(T, LUA_REGISTRYINDEX, oldThis);
+        lua_rawgeti(T, LUA_REGISTRYINDEX, oldEventName);
+        lua_setglobal(T, "eventName");
+        luaL_unref(T, LUA_REGISTRYINDEX, oldEventName);
     }
     return finish(g_eventCancelled);
 }
@@ -1616,6 +1633,10 @@ static void WriteLuaValue(lua_State* L, int index, Net::BitStreamWriter& w, int 
             WriteBits(w, 0, 4);
             return;
     }
+}
+
+void WriteLuaArgumentToBitStream(lua_State* L, int index, Net::BitStreamWriter& w) {
+    WriteLuaValue(L, index, w, 0);
 }
 
 static int l_triggerServerEvent(lua_State* L) {

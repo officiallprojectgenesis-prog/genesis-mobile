@@ -31,15 +31,21 @@ constexpr JoinProfile SelectJoinProfile(JoinProfile requested) {
 // CPlayerJoinDataPacket::Read: retain the same field order and bit widths.
 // Standard peers honestly advertise the 0x0030 layout implemented on Android.
 // Legacy keeps the captured 763-byte layout, with the marker at 676 and the body at 668.
+// Android join-time key proof (PR #135): DER ECDSA signature appended as one more
+// length-prefixed string after the ticket. Empty when the server sent no nonce.
+constexpr size_t ANDROID_JOIN_SIGNATURE_MAX = 80;
+
 inline bool BuildJoinData(JoinProfile profile, const std::string& nick, const std::string& password,
                           const std::string& ticket, BitStreamWriter& out,
-                          NetcodeRelease release = NetcodeRelease::Current) {
+                          NetcodeRelease release = NetcodeRelease::Current,
+                          const std::string& joinSignature = {}) {
     if ((profile != JoinProfile::Standard && profile != JoinProfile::LegacyMobile) || nick.empty() || nick.size() > 22 || ticket.size() > 4096 ||
-        ticket.find('\0') != std::string::npos || release == NetcodeRelease::Automatic) return false;
+        ticket.find('\0') != std::string::npos || joinSignature.size() > ANDROID_JOIN_SIGNATURE_MAX ||
+        joinSignature.find('\0') != std::string::npos || release == NetcodeRelease::Automatic) return false;
     const bool legacy = profile == JoinProfile::LegacyMobile;
     // The deployed legacy adapter truncates the extracted body to 256 bytes.
     // Never silently truncate an Identity ticket or downgrade authentication.
-    if (legacy && !ticket.empty()) return false;
+    if (legacy && (!ticket.empty() || !joinSignature.empty())) return false;
     out.Write(legacy ? LEGACY_MOBILE_JOIN_DATA_ID : NEON_JOIN_DATA_ID);
     if (legacy) {
         const std::array<uint8_t, 667> padding{};
@@ -71,7 +77,11 @@ inline bool BuildJoinData(JoinProfile profile, const std::string& nick, const st
     // Keep in sync with Shared/sdk/net/NeonClientPlatform.h on desktop/server.
     constexpr char platform[32] = "NEON:ANDROID";
     out.WriteBytes(reinterpret_cast<const uint8_t*>(platform), sizeof(platform));
-    if (!legacy) string(ticket);
+    if (!legacy) {
+        string(ticket);
+        // CPlayerJoinDataPacket::Read (PR #135): optional trailing signature after the ticket.
+        if (!joinSignature.empty()) string(joinSignature);
+    }
     return true;
 }
 } // namespace WorldRPG::Net

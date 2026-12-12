@@ -2,8 +2,8 @@
 
 // Script key binds: desktop CScriptKeyBinds (Client/mods/deathmatch/logic/CScriptKeyBinds.cpp) and the
 // bindKey family in lua/CLuaFunctionDefs.Input.cpp. Keys arrive from a hardware keyboard through
-// the Activity (KeyBindsQueueKey). The phone's touch controls are not key presses, so a bind on a
-// GTA control name is stored and reported but never called.
+// the Activity (KeyBindsQueueKey). Control-name binds fire when a default-mapped key for that
+// control goes down or up (CKeyBinds::LoadControlsFromGTA / ProcessKey).
 
 #include <cstdint>
 #include <string>

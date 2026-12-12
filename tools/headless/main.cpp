@@ -279,7 +279,8 @@ int main(int argc, char** argv) {
     RakNetWrapper net;
     NeonJoinClient join;
     bool reachedComplete = false;
-    join.SetIdentityCallback([&](uint64_t id, const std::string&, const std::string&, WorldRPG::Net::NeonAuthMode) {
+    join.SetIdentityCallback([&](uint64_t id, const std::string&, const std::string&, WorldRPG::Net::NeonAuthMode,
+                                 const std::string&) {
         std::string ticket;
         if (!opt.identityTicketFile.empty()) {
             std::error_code error;

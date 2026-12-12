@@ -21,6 +21,7 @@ struct lua_State;
 
 namespace WorldRPG::Net {
 struct ResourceStartInfo;
+class BitStreamWriter;
 }
 
 namespace WorldRPG::Script {
@@ -260,5 +261,8 @@ void ActiveVmQueueCommand(const char* line);
 std::vector<std::string> ActiveVmTakeServerCommands();
 // RESOURCE_STOP (83): removes the resource and stops its scripts (desktop Packet_ResourceStop).
 void ActiveVmOnResourceStop(const uint8_t* body, size_t length, size_t bits);
+
+// CLuaArgument::WriteToBitStream for one Lua value (used by setElementData sync / CUSTOM_DATA).
+void WriteLuaArgumentToBitStream(lua_State* L, int index, WorldRPG::Net::BitStreamWriter& w);
 
 } // namespace WorldRPG::Script

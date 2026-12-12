@@ -14,7 +14,9 @@ import com.saonline.neonlauncher.network.NeonIdentitySession
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import org.mtamobile.identity.AndroidTicketProof
 import java.io.IOException
+import java.util.function.BiConsumer
 import java.util.function.Consumer
 
 /** Shared by launcher and engine. Never keeps a game handshake alive during browser login. */
@@ -115,13 +117,24 @@ class NeonIdentityUi(private val activity: Activity) {
         }
     }
 
-    fun authorize(serverId: String, endpoint: String, required: Boolean, success: Consumer<String>, failure: Consumer<String>) {
+    /**
+     * @param joinNonce 32-byte MOD_NAME nonce from an android-required server, or null/empty.
+     * @param success ticket + optional DER join signature (empty when no nonce).
+     */
+    fun authorize(
+        serverId: String,
+        endpoint: String,
+        required: Boolean,
+        joinNonce: ByteArray?,
+        success: BiConsumer<String, ByteArray>,
+        failure: Consumer<String>
+    ) {
         scope.launch {
             try {
                 val token = withContext(Dispatchers.IO) { session.load() }
                 if (token == null) {
                     if (required) failure.accept(activity.getString(R.string.neon_account_sign_in_required))
-                    else success.accept("")
+                    else success.accept("", ByteArray(0))
                     return@launch
                 }
                 val ticket = try {
@@ -129,13 +142,30 @@ class NeonIdentityUi(private val activity: Activity) {
                 } catch (_: NeonIdentityApi.SessionExpired) {
                     // A response for the old token can arrive after the launcher saved a new one.
                     withContext(Dispatchers.IO) { session.clearIfCurrent(token) }
+                    AndroidTicketProof.clear()
                     failure.accept(activity.getString(R.string.neon_account_session_expired))
                     return@launch
                 }
-                success.accept(ticket)
+                val signature = try {
+                    if (joinNonce != null && joinNonce.size == 32 && ticket.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            AndroidTicketProof.signJoin(joinNonce, AndroidTicketProof.ticketId(ticket))
+                        }
+                    } else ByteArray(0)
+                } catch (_: Exception) {
+                    AndroidTicketProof.clear()
+                    failure.accept(activity.getString(R.string.neon_account_authorization_failed))
+                    return@launch
+                } finally {
+                    // Ticket is one-shot; drop the attested key once the join proof is produced.
+                    AndroidTicketProof.clear()
+                }
+                success.accept(ticket, signature)
             } catch (cancel: CancellationException) {
+                AndroidTicketProof.clear()
                 throw cancel
             } catch (_: Exception) {
+                AndroidTicketProof.clear()
                 failure.accept(activity.getString(R.string.neon_account_authorization_failed))
             }
         }

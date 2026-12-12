@@ -134,8 +134,10 @@ struct NeonJoinInfo {
 class NeonJoinClient {
 public:
     using StateCallback = std::function<void(JoinState state, const char* detail)>;
+    // joinNonce is 32 raw bytes from an android-required MOD_NAME reply, or empty.
     using IdentityCallback = std::function<void(uint64_t requestId, const std::string& serverId,
-                                               const std::string& endpoint, NeonAuthMode mode)>;
+                                               const std::string& endpoint, NeonAuthMode mode,
+                                               const std::string& joinNonce)>;
 
     NeonJoinClient();
     ~NeonJoinClient();
@@ -158,7 +160,9 @@ public:
     /// The release this attempt speaks (never Automatic once Begin succeeded).
     NetcodeRelease ActiveRelease() const;
     void SetIdentityCallback(IdentityCallback callback);
-    bool ProvideIdentityTicket(uint64_t requestId, const std::string& ticket, const std::string& error);
+    // joinSignature: DER ECDSA over the MOD_NAME nonce + ticket jti (empty when no nonce).
+    bool ProvideIdentityTicket(uint64_t requestId, const std::string& ticket, const std::string& error,
+                               const std::string& joinSignature = {});
     bool CancelIdentityRequest(uint64_t requestId);
 
     /// Frame tick: fires pending sends once the transport is up and enforces

@@ -1147,7 +1147,7 @@ int ApplyShader(lua_State* L) {
     WorldShaders::AppendAdditive(info, entity, texture, append);
     if (!g_diagWorldShaderDraw && !WorldShaderRuntime::IsNativeDrawHookInstalled()) {
         g_diagWorldShaderDraw = true;
-        LUA_LOGI("DIAG engineApplyShaderToWorldTexture: matches and FxWorld GLES2 executor ready; GTA inline draw hook pending");
+        LUA_LOGI("DIAG engineApplyShaderToWorldTexture: matches ready; InstallWorldShaderHook not yet installed (awaiting libGTASA)");
     }
     lua_pushboolean(L, 1);
     return 1;

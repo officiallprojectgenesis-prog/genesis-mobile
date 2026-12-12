@@ -463,6 +463,26 @@ static void TestJoinProfilesAndData() {
     CHECK(!BuildJoinData(JoinProfile::LegacyMobile, "Tester", "", "ticket", legacyAuth), "legacy never truncates an auth ticket");
     CHECK(!BuildJoinData(JoinProfile::Automatic, "Tester", "", "", invalid), "automatic must be resolved before serializing");
     {
+        // PR #135: android join signature is one more length-prefixed string after the ticket.
+        BitStreamWriter plain, withSig, tooLong;
+        const std::string ticket(32, 'T');
+        const std::string signature(70, 'S');
+        CHECK(BuildJoinData(JoinProfile::Standard, "Tester", "", ticket, plain, NetcodeRelease::Current),
+              "plain join body");
+        CHECK(BuildJoinData(JoinProfile::Standard, "Tester", "", ticket, withSig, NetcodeRelease::Current, signature),
+              "join signature accepted");
+        CHECK(!BuildJoinData(JoinProfile::Standard, "Tester", "", ticket, tooLong, NetcodeRelease::Current, std::string(81, 'S')),
+              "join signature over 80 bytes rejected");
+        CHECK(withSig.GetBitLength() == plain.GetBitLength() + 16 + signature.size() * 8,
+              "signature adds ushort length plus bytes");
+        RefReader r{withSig.GetData(), static_cast<uint32_t>(withSig.GetBitLength())};
+        CHECK(r.skip(static_cast<uint32_t>(plain.GetBitLength())), "skip shared join prefix");
+        uint32_t value = 0;
+        CHECK(r.read(16, value) && value == signature.size(), "signature length");
+        for (const unsigned char c : signature) CHECK(r.read(8, value) && value == c, "signature byte");
+        CHECK(r.offset() == withSig.GetBitLength(), "signature consumes the remainder");
+    }
+    {
         // Release 189 servers admit only netcode 0x41E6; the rest of the standard body is unchanged.
         BitStreamWriter current, release189, unresolved;
         CHECK(BuildJoinData(JoinProfile::Standard, "Tester", "", "", current, NetcodeRelease::Current), "current release body");
@@ -484,7 +504,8 @@ static void TestIdentityRequests() {
     RakNetWrapper net;
     NeonJoinClient join;
     uint64_t requestId = 0;
-    join.SetIdentityCallback([&](uint64_t id, const std::string& server, const std::string&, NeonAuthMode mode) {
+    join.SetIdentityCallback([&](uint64_t id, const std::string& server, const std::string&, NeonAuthMode mode,
+                                 const std::string&) {
         requestId = id;
         CHECK(server == "server-id-123" && mode == NeonAuthMode::Required, "auth request bound to server and mode");
     });

@@ -1,6 +1,7 @@
 #include "LuaApiExtra.h"
 #include "LuaVmSet.h"
 
+#include "CorePackets.h"
 #include "LuaGuiApi.h"
 #include "LuaJsonApi.h"
 #include "LuaOopApi.h"
@@ -9,6 +10,7 @@
 #include "ServerWorld.h"
 #include "../gtasa/GameEngine.h"
 #include "../net/RemoteCalls.h"
+#include "../net/raknet/RakNetWrapper.h"
 
 extern "C" {
 #include "lua.h"
@@ -450,13 +452,24 @@ int GetElementData(lua_State* L) {
     return 1;
 }
 
-// setElementData(element, key, value): client-side value, kept for the session.
+// bool setElementData ( element theElement, string key, var value [, bool synchronize = true ] )
+// CLuaElementDefs::SetElementData (CLuaElementDefs.cpp:1765-1793) +
+// CStaticFunctionDefinitions::SetElementData (CStaticFunctionDefinitions.cpp:1025-1055).
 int SetElementData(lua_State* L) {
     const uint32_t id = ElementIdOf(L, 1);
     const char* key = luaL_checkstring(L, 2);
     if (id == 0) {
         lua_pushboolean(L, 0);
         return 1;
+    }
+    // Desktop default synchronize = true.
+    bool synchronize = true;
+    if (!lua_isnoneornil(L, 4)) {
+        if (!lua_isboolean(L, 4)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        synchronize = lua_toboolean(L, 4) != 0;
     }
     lua_settop(L, 3);
     lua_getfield(L, LUA_REGISTRYINDEX, kElementDataKey);
@@ -482,6 +495,14 @@ int SetElementData(lua_State* L) {
     if (lua_rawequal(L, old, 3)) {
         lua_pushboolean(L, 1);
         return 1;
+    }
+    // Server entities only: IsLocalEntity is id >= MAX_SERVER_ELEMENTS (Common.h / CClientEntity.h).
+    constexpr uint32_t kMaxServerElements = 131072u;
+    if (synchronize && id < kMaxServerElements) {
+        WorldRPG::Net::BitStreamWriter encoded;
+        WriteLuaArgumentToBitStream(L, 3, encoded);
+        WorldRPG::CorePackets::SendCustomData(id, key, encoded.GetData(), encoded.GetByteLength(),
+                                              encoded.GetBitLength());
     }
     lua_pushvalue(L, 3);
     lua_setfield(L, -3, key);

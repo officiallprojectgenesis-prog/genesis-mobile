@@ -661,20 +661,33 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeInit(JNIEnv* env, jobject
 
     activityClass = env->GetObjectClass(thiz);
     jmethodID identityCallback = activityClass
-        ? env->GetMethodID(activityClass, "onNativeIdentityRequest", "(JLjava/lang/String;Ljava/lang/String;I)V")
+        ? env->GetMethodID(activityClass, "onNativeIdentityRequest",
+                           "(JLjava/lang/String;Ljava/lang/String;I[B)V")
         : nullptr;
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (activityClass) env->DeleteLocalRef(activityClass);
     if (identityCallback) state->join->SetIdentityCallback([identityCallback](uint64_t requestId, const std::string& serverId,
-            const std::string& endpoint, WorldRPG::Net::NeonAuthMode mode) {
+            const std::string& endpoint, WorldRPG::Net::NeonAuthMode mode, const std::string& joinNonce) {
         WorldRPG::JniBridge::EnvScope scope;
         jobject activity = AcquireActivityRef(scope.env);
         if (!activity) return;
         jstring id = NewJStringFromUtf8(scope.env, serverId);
         jstring address = id ? NewJStringFromUtf8(scope.env, endpoint) : nullptr;
-        if (id && address) scope.env->CallVoidMethod(activity, identityCallback, static_cast<jlong>(requestId), id, address, static_cast<jint>(mode));
+        jbyteArray nonce = nullptr;
+        if (id && address && !joinNonce.empty()) {
+            nonce = scope.env->NewByteArray(static_cast<jsize>(joinNonce.size()));
+            if (nonce) {
+                scope.env->SetByteArrayRegion(nonce, 0, static_cast<jsize>(joinNonce.size()),
+                    reinterpret_cast<const jbyte*>(joinNonce.data()));
+            }
+        }
+        if (id && address) {
+            scope.env->CallVoidMethod(activity, identityCallback, static_cast<jlong>(requestId), id, address,
+                                      static_cast<jint>(mode), nonce);
+        }
         if (id) scope.env->DeleteLocalRef(id);
         if (address) scope.env->DeleteLocalRef(address);
+        if (nonce) scope.env->DeleteLocalRef(nonce);
         if (scope.env->ExceptionCheck()) scope.env->ExceptionClear();
         scope.env->DeleteLocalRef(activity);
     });
@@ -905,15 +918,28 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetNetworkSerial(JN
 
 JNIEXPORT void JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeProvideIdentityTicket(JNIEnv* env, jobject thiz, jlong requestId,
-        jstring ticket, jstring error) {
+        jstring ticket, jstring error, jbyteArray joinSignature) {
     const std::lock_guard lock(g_stateMutex);
     if (!isOwner(env, thiz) || !ticket || !error) return;
     if (env->GetStringUTFLength(ticket) > 4096 || env->GetStringUTFLength(error) > 512) return;
     const char* ticketText = env->GetStringUTFChars(ticket, nullptr);
     if (!ticketText) return;
     const char* errorText = env->GetStringUTFChars(error, nullptr);
+    std::string signature;
+    if (joinSignature) {
+        const jsize len = env->GetArrayLength(joinSignature);
+        if (len < 0 || len > 80) {
+            if (errorText) env->ReleaseStringUTFChars(error, errorText);
+            env->ReleaseStringUTFChars(ticket, ticketText);
+            return;
+        }
+        if (len > 0) {
+            signature.resize(static_cast<size_t>(len));
+            env->GetByteArrayRegion(joinSignature, 0, len, reinterpret_cast<jbyte*>(signature.data()));
+        }
+    }
     if (errorText) {
-        g_state->join->ProvideIdentityTicket(static_cast<uint64_t>(requestId), ticketText, errorText);
+        g_state->join->ProvideIdentityTicket(static_cast<uint64_t>(requestId), ticketText, errorText, signature);
         env->ReleaseStringUTFChars(error, errorText);
     }
     env->ReleaseStringUTFChars(ticket, ticketText);

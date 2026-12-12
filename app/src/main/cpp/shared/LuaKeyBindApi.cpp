@@ -610,11 +610,29 @@ bool KeyBindsNextKey(std::string& key, bool& down) {
     return true;
 }
 
+bool KeyMatchesControl(const char* control, const std::string& key) {
+    for (const DefaultControlKeys& entry : kDefaultControlKeys) {
+        if (strcmp(entry.control, control) != 0) continue;
+        for (const char* mapped : entry.keys) {
+            if (!mapped) break;
+            if (key == mapped) return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 void KeyBindsCollect(const std::string& key, bool down, std::vector<KeyBindCall>& calls,
                      std::vector<KeyBindCommand>& commands) {
     ApplyPendingServerCommandReset();
     for (const FunctionBind& bind : g_functions) {
-        if (bind.control || bind.down != down || key != bind.name) continue;
+        if (bind.down != down) continue;
+        if (bind.control) {
+            // Desktop: a control bind fires when any key mapped to that control is pressed.
+            if (!KeyMatchesControl(bind.name, key)) continue;
+        } else if (key != bind.name) {
+            continue;
+        }
         calls.push_back(KeyBindCall{bind.id, bind.ref, bind.args, bind.owner, bind.netId, bind.generation});
     }
     for (const CommandBind& bind : g_commands) {
@@ -705,9 +723,13 @@ bool KeyBindsServerUnbindCommand(const std::string& key, const std::string& hitS
 void KeyBindsServerFire(const std::string& key, bool down) {
     std::lock_guard<std::mutex> lock(g_serverMutex);
     for (const ServerBind& bind : g_serverBinds) {
-        // Control binds fire when the key mapped to the control is pressed. The phone has no GTA_CONTROL keyboard
-        // mapping, so only key binds are reported.
-        if (bind.control || bind.down != down || key != bind.name) continue;
+        if (bind.down != down) continue;
+        if (bind.control) {
+            if (!KeyMatchesControl(bind.name, key)) continue;
+            if (g_serverEvents.size() < 64) g_serverEvents.push_back(ServerKeyEvent{bind.name, true, down});
+            continue;
+        }
+        if (key != bind.name) continue;
         if (g_serverEvents.size() < 64) g_serverEvents.push_back(ServerKeyEvent{bind.name, false, down});
     }
 }

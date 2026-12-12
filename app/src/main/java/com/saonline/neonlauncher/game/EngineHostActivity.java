@@ -145,10 +145,10 @@ public final class EngineHostActivity extends GTASA {
     private native int nativeGetNetcodeRelease();
     private native boolean nativeSetNetworkSerial(String serial);
     private native boolean nativeCancelIdentityRequest(long requestId);
-    private native void nativeProvideIdentityTicket(long requestId, String ticket, String error);
+    private native void nativeProvideIdentityTicket(long requestId, String ticket, String error, byte[] joinSignature);
     private com.saonline.neonlauncher.ui.NeonIdentityUi identityUi;
 
-    public void onNativeIdentityRequest(long requestId, String serverId, String endpoint, int mode) {
+    public void onNativeIdentityRequest(long requestId, String serverId, String endpoint, int mode, byte[] joinNonce) {
         // JNI can be holding the state mutex. Always queue before calling JNI back.
         mapHandler.post(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -172,9 +172,9 @@ public final class EngineHostActivity extends GTASA {
                     .setCancelable(false).show();
                 return;
             }
-            identityUi.authorize(serverId, endpoint, mode == 2,
-                ticket -> nativeProvideIdentityTicket(requestId, ticket, ""),
-                error -> nativeProvideIdentityTicket(requestId, "", error));
+            identityUi.authorize(serverId, endpoint, mode == 2, joinNonce,
+                (ticket, signature) -> nativeProvideIdentityTicket(requestId, ticket, "", signature != null ? signature : new byte[0]),
+                error -> nativeProvideIdentityTicket(requestId, "", error, new byte[0]));
         });
     }
     private native void nativePulse(boolean renderFrame);

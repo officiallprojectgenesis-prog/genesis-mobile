@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed — behavioural parity Pass 1 (Android vs desktop tracker)
+
+- **Join-time key proof (PR #135)**: `AndroidTicketProof` keeps the attested Keystore key; `MOD_NAME` reads the optional 32-byte android join nonce; the launcher signs `"neon-android-join-v1\0" || nonce || jti` (DER ECDSA P-256) and `BuildJoinData` appends the signature after the ticket (`JoinDataCodec.h`, `NeonJoinProtocol.cpp`, `NeonIdentityUi.kt`).
+- **World shaders**: `InstallWorldShaderHook` installs `MemoryPatcher` trampolines on `emu_TextureSet` / `emu_glDrawElements` and runs `WorldShaderRuntime::DrawWithWorldShaders` for matching textures (`gtasa/WorldShaderHook.cpp`). Per-entity draw context is still entity id 0. Not yet run on a device.
+- **`setElementData(..., sync)`**: optional 4th arg (default true) sends `CUSTOM_DATA` (84) via `SendCustomData` for server entities (`LuaApiExtra.cpp`, desktop `CStaticFunctionDefinitions.cpp:1025-1055`).
+- **`bindKey` on GTA controls**: control binds and server control binds fire when a default-mapped key is pressed (`LuaKeyBindApi.cpp`, `CKeyBinds::LoadControlsFromGTA`).
+- **Event globals**: every handler sets and restores `this` and `eventName` (`LuaVMStub.cpp`, `CMapEventManager.cpp:199-272`).
+
 ### Fixed — server custom animations (`engineLoadIFP`) reach the GTA engine in every IFP version
 
 - **`engineLoadIFP` (`shared/IfpConvert.cpp`, `shared/EngineAssets.cpp`)**: follows desktop `CClientIFP` (`CClientIFP.cpp:42-1152`). ANPK (IFP v1), ANP2 and ANP3 files are read as the desktop reads them, bone ids are taken from bone names (GTA III names too), every key frame is compressed, and the 32 ped bones a file leaves out get the desktop rest-pose frame. The result goes to `CAnimManager::LoadAnimFile` as compressed ANP3. Before this, ANPK and ANP2 files returned an element but never reached the engine, so `setPedAnimation` / `engineReplaceAnimation` with that block did nothing. A file the desktop cannot read now fails with "Error loading IFP" (`CIFPEngine::IsIFPData` raw check, `CIFPEngine.cpp:158-162`). Deviation: sequences with no frames are dropped, because GTA's frame lookup needs at least one key frame.
