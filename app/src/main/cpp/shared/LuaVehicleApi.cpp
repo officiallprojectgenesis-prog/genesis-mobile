@@ -3916,8 +3916,11 @@ void VehicleRpcSetDoorsUndamageable(uint32_t id, bool undamageable) {
 
 void VehicleRpcSetSirensOn(uint32_t id, bool on) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].sirensOn = on;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].sirensOn = on;
+    }
+    WorldNative::SetVehicleSirensOn(id, on);
 }
 
 void VehicleRpcSetLandingGearDown(uint32_t id, bool down) {
@@ -3934,28 +3937,46 @@ void VehicleRpcSetHeliRotorSpeed(uint32_t id, float speed) {
 
 void VehicleRpcSetDamageState(uint32_t id, uint8_t objectType, uint8_t part, uint8_t state) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    VehicleFlags& f = g_vehicleFlags[id];
-    f.damageReady = true;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        VehicleFlags& f = g_vehicleFlags[id];
+        f.damageReady = true;
+        switch (objectType) {
+            case 0: if (part < 6) f.doors[part] = state; break;
+            case 1: if (part < 4) f.wheels[part] = state; break;
+            case 2: if (part < 4) f.lights[part] = state; break;
+            case 3: if (part < 7) f.panels[part] = state; break;
+            default: break;
+        }
+    }
     switch (objectType) {
-        case 0: if (part < 6) f.doors[part] = state; break;
-        case 1: if (part < 4) f.wheels[part] = state; break;
-        case 2: if (part < 4) f.lights[part] = state; break;
-        case 3: if (part < 7) f.panels[part] = state; break;
+        case 0: WorldNative::SetVehicleDoorState(id, part, state); break;
+        case 1:
+            if (!WorldNative::SetVehicleWheelState(id, part, state) && state != 0)
+                WorldNative::BurstVehicleTyre(id, part);
+            break;
+        case 2: WorldNative::SetVehicleLightState(id, part, state); break;
+        case 3: WorldNative::SetVehiclePanelState(id, part, state); break;
         default: break;
     }
 }
 
 void VehicleRpcSetOverrideLights(uint32_t id, uint8_t lights) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].overrideLights = lights;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].overrideLights = lights;
+    }
+    WorldNative::SetVehicleOverrideLights(id, lights);
 }
 
 void VehicleRpcSetDirtLevel(uint32_t id, float dirt) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].dirt = dirt;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].dirt = dirt;
+    }
+    WorldNative::SetVehicleDirtLevel(id, dirt);
 }
 
 void VehicleRpcSetDamageProof(uint32_t id, bool proof) {
@@ -3966,8 +3987,11 @@ void VehicleRpcSetDamageProof(uint32_t id, bool proof) {
 
 void VehicleRpcSetPaintjob(uint32_t id, uint8_t paintjob) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].paintjob = paintjob;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].paintjob = paintjob;
+    }
+    WorldNative::SetVehiclePaintjob(id, paintjob);
 }
 
 void VehicleRpcSetFuelTankExplodable(uint32_t id, bool explodable) {
@@ -3978,10 +4002,16 @@ void VehicleRpcSetFuelTankExplodable(uint32_t id, bool explodable) {
 
 void VehicleRpcSetWheelStates(uint32_t id, const uint8_t states[4]) {
     if (!id || !states) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    VehicleFlags& f = g_vehicleFlags[id];
-    f.damageReady = true;
-    for (int i = 0; i < 4; ++i) f.wheels[i] = states[i];
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        VehicleFlags& f = g_vehicleFlags[id];
+        f.damageReady = true;
+        for (int i = 0; i < 4; ++i) f.wheels[i] = states[i];
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!WorldNative::SetVehicleWheelState(id, static_cast<uint8_t>(i), states[i]) && states[i] != 0)
+            WorldNative::BurstVehicleTyre(id, static_cast<uint8_t>(i));
+    }
 }
 
 void VehicleRpcSetTrainDerailed(uint32_t id, bool derailed) {
@@ -4022,8 +4052,11 @@ void VehicleRpcSetTrainPosition(uint32_t id, float position) {
 
 void VehicleRpcSetTaxiLightOn(uint32_t id, bool on) {
     if (!id) return;
-    std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
-    g_vehicleFlags[id].taxiLight = on;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleFlagsLock);
+        g_vehicleFlags[id].taxiLight = on;
+    }
+    WorldNative::SetVehicleTaxiLightOn(id, on);
 }
 
 void VehicleRpcSetHeadlightColor(uint32_t id, uint8_t r, uint8_t g, uint8_t b) {

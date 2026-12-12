@@ -93,5 +93,7 @@ void ClearForcedControlState(const char* name);
 // CClientPad::SetControlState(float) for the 14 analog names. value in [0,1]; < 0 clears the override.
 bool SetForcedAnalogState(const char* name, float value);
 void ClearAllForced();
+// True when setControlState/SET_CONTROL_STATE forced this GTA control on.
+bool IsForcedDigitalOn(Gta control);
 
 }  // namespace WorldRPG::Controls

@@ -282,6 +282,10 @@ struct OnFootKeys {
     // ButtonCross held (CPad::GetSprint) and a ButtonSquare press (jump) to send once.
     bool sprint = false;
     bool jump = false;
+    // SFullKeysyncSync bits 0/5/7 (SyncStructures.h:1006-1013): Action, Enter/Exit, Walk.
+    bool leftShoulder1 = false;
+    bool buttonTriangle = false;
+    bool pedWalk = false;
     int stickX = 0;
     int stickY = 0;
     // CCameraSA::GetCameraRotation: TheCamera.Orientation (libGTASA 2.10, TheCamera+0x154).
@@ -491,6 +495,9 @@ struct HostedCar {
     // CVehicle::m_fHealth (+0x634 on libGTASA 2.10 arm64).
     float health = 1000.f;
     bool engineOn = false;
+    bool onGround = true;
+    bool inWater = false;
+    bool derailed = false;
 };
 int CopyHostedCars(HostedCar* out, int max);
 // Local player (CJ) enter/exit of a server vehicle, for VEHICLE_INOUT (packet 58). The game thread
@@ -532,6 +539,12 @@ struct LocalCarState {
     bool horn = false;
     bool lookLeft = false;
     bool lookRight = false;
+    // Hydraulics RightStick (CNetAPI.cpp:814-817) when upgrade 1087 is installed.
+    int16_t rightStickX = 0;
+    int16_t rightStickY = 0;
+    // SVehiclePuresyncFlags onGround / inWater (CNetAPI.cpp:1773-1774).
+    bool onGround = true;
+    bool inWater = false;
 };
 // False when the local ped is not in a mapped vehicle (always false off Android).
 bool CopyLocalCar(LocalCarState& out);

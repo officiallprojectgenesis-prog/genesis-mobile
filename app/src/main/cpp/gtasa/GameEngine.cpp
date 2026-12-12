@@ -1,6 +1,7 @@
 #include "../shared/DebugFlags.h"
 #include "GameEngine.h"
 #include "../shared/ControlToggles.h"
+#include "../shared/PedQueries.h"
 #include "GameImports.h"
 #include "WorldObjects.h"
 #include "GameTasks.h"
@@ -94,6 +95,9 @@ static Combat::PendingDamage g_pendingDamage;
 static uint64_t g_nativeDamageEvents = 0;  // game thread, including synchronous replay callbacks
 static std::atomic<bool> g_localFire{false};
 static std::atomic<bool> g_localDuck{false};
+static std::atomic<bool> g_localLeftShoulder1{false};
+static std::atomic<bool> g_localButtonTriangle{false};
+static std::atomic<bool> g_localPedWalk{false};
 // The game thread publishes the position after all native work for this request.
 // The network thread waits for that acknowledgement before sending its next sample.
 static std::mutex g_localPlacementMutex;
@@ -1055,6 +1059,13 @@ static void SamplePadControls(const TaskFns& api, LocalCarState& c) {
     if (api.padHorn) c.horn = MaskGetter(Getter::Horn, api.padHorn(pad, false)) != 0;
     if (api.padLookLeft) c.lookLeft = MaskGetter(Getter::LookLeft, api.padLookLeft(pad, true)) != 0;
     if (api.padLookRight) c.lookRight = MaskGetter(Getter::LookRight, api.padLookRight(pad, true)) != 0;
+    // CControllerState RightStickX/Y sit after LeftStick on NewState (pad+4/+6). Touch leaves them 0;
+    // a gamepad / hydraulics stick still writes here (CNetAPI.cpp:814-817).
+    int16_t rsx = 0, rsy = 0;
+    std::memcpy(&rsx, static_cast<unsigned char*>(pad) + 4, sizeof rsx);
+    std::memcpy(&rsy, static_cast<unsigned char*>(pad) + 6, sizeof rsy);
+    c.rightStickX = static_cast<int16_t>(std::clamp(static_cast<int>(rsx), -128, 128));
+    c.rightStickY = static_cast<int16_t>(std::clamp(static_cast<int>(rsy), -128, 128));
 }
 
 // On-foot stick and camera, sampled on the game thread for SendPureSync / SendKeySync.
@@ -1069,6 +1080,10 @@ static void SampleLocalPadAndCamera() {
         g_localSprint = false;
         g_localAttackHeld = false;
         g_localAttackLatch = 0;
+        g_localButtonTriangle = Controls::IsForcedDigitalOn(Controls::Gta::EnterExit);
+        g_localLeftShoulder1 = Controls::IsForcedDigitalOn(Controls::Gta::Action) ||
+                               Controls::IsForcedDigitalOn(Controls::Gta::VehicleSecondaryFire);
+        g_localPedWalk = false;
     } else if (!api.getPad) {
         g_padStickValid = false;
         static bool loggedPad = false;
@@ -1151,6 +1166,23 @@ static void SampleLocalPadAndCamera() {
                 ++stickReports;
                 ENGINE_LOGI("DIAG local controller stick %d %d sprint=%d", sx, sy, g_localSprint.load() ? 1 : 0);
             }
+            // ButtonTriangle: enter/exit (CClientPad.cpp:240). CPad::GetExitVehicle when present.
+            bool triangle = Controls::IsForcedDigitalOn(Controls::Gta::EnterExit);
+            static bool (*getExit)(void*) = nullptr;
+            static bool lookedExit = false;
+            if (!lookedExit) {
+                lookedExit = true;
+                if (void* handle = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL))
+                    getExit = reinterpret_cast<bool (*)(void*)>(dlsym(handle, "_ZN4CPad14GetExitVehicleEv"));
+            }
+            if (getExit)
+                triangle = triangle || Controls::MaskGetter(Controls::Getter::ExitVehicle, getExit(pad) ? 1 : 0) != 0;
+            g_localButtonTriangle = triangle;
+            // LeftShoulder1: Action (on foot) / secondary fire (CClientPad.cpp:250, 260).
+            g_localLeftShoulder1 = Controls::IsForcedDigitalOn(Controls::Gta::Action) ||
+                                   Controls::IsForcedDigitalOn(Controls::Gta::VehicleSecondaryFire);
+            // PedWalk: Walk control (CClientPad.cpp:252). No dedicated CPad getter on mobile yet.
+            g_localPedWalk = Controls::IsForcedDigitalOn(Controls::Gta::Walk);
         }
     }
     static uintptr_t base = 0;
@@ -1498,6 +1530,17 @@ static bool SampleHostedCar(void* body, HostedCar& out) {
     out.health = *reinterpret_cast<const float*>(raw + 0x634);
     // CAEVehicleAudioEntity::ProcessDummyVehicleEngine reads bit 4 at +0x568 (0x48e85c-0x48e860).
     out.engineOn = (raw[0x568] & 0x10) != 0;
+    // CVehicle::GetNumContactWheels (vtable slot 56): on ground when any wheel contacts.
+    out.onGround = true;
+    if (auto** vtable = *reinterpret_cast<void***>(body)) {
+        if (vtable[56]) {
+            using WheelsFn = uint8_t (*)(void*);
+            const uint8_t wheels = reinterpret_cast<WheelsFn>(vtable[56])(body);
+            out.onGround = wheels > 0;
+        }
+    }
+    // Vehicle IsInWater has no verified libGTASA offset yet; left false for hosted cars.
+    out.inWater = false;
 
     const float values[] = {out.health, out.x, out.y, out.z, out.rotX, out.rotY, out.rotZ, out.vx, out.vy, out.vz, out.tx, out.ty, out.tz};
     for (float v : values) {
@@ -2904,6 +2947,9 @@ static void WatchLocalVehicle() {
         c.ty = sample.ty;
         c.tz = sample.tz;
         c.health = sample.health;
+        c.onGround = sample.onGround;
+        // Driver water flag: ped presentation (CClientPed::IsInWater) until CVehicle::IsInWater is offset-verified.
+        c.inWater = PedQueries::ReadPresentation(ServerWorld::LocalPlayer()).inWater;
         if (seat == 0) SamplePadControls(api, c);
         c.fire = held;
         c.firePress = pressed ? ++g_vehicleFireSequence : pendingPress;
@@ -7944,6 +7990,9 @@ void CopyOnFoot(float heading, float vx, float vy, OnFootKeys& keys) {
     keys.sprint = g_localSprint.load();
     keys.jumpPress = g_localJumpLatch.load();
     keys.jump = keys.jumpPress != 0;
+    keys.leftShoulder1 = g_localLeftShoulder1.load();
+    keys.buttonTriangle = g_localButtonTriangle.load();
+    keys.pedWalk = g_localPedWalk.load();
     keys.padStickZero = false;
     const float pi = 3.14159265f;
     // CNetAPI::WritePlayerPuresync / WriteKeysync: SCameraRotationSync is GetCameraRotation,

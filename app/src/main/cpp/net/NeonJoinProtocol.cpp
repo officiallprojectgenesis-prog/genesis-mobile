@@ -6,6 +6,7 @@
 #include "../shared/CorePackets.h"
 #include "../shared/ConnectionLoading.h"
 #include "../shared/LuaApiExtra.h"
+#include "../shared/ControlToggles.h"
 #include "../shared/PedQueries.h"
 #include "../shared/PlayerWeaponSync.h"
 #include "../shared/ServerWorld.h"
@@ -223,6 +224,8 @@ struct NeonJoinClient::Impl {
         WorldRPG::VehicleSync::Vec3 position, rotation, velocity, turnVelocity;
         float health = 0.f;
         bool engineOn = false;
+        bool inWater = false;
+        bool derailed = false;
     };
     std::unordered_map<uint32_t, UnoccupiedLastSynced> lastUnoccupied;
     float lastKeyHeading = 0.f;
@@ -260,6 +263,9 @@ struct NeonJoinClient::Impl {
         in.flags.smokeTrail = vehState.smokeTrail;
         in.flags.landingGearDown = vehState.landingGearDown;
         in.flags.derailed = vehState.derailed;
+        in.flags.onGround = car.onGround;
+        in.flags.inWater = car.inWater;
+        // Heli search light / goggles: no verified local sample yet (stay false).
         in.flags.gangDriveby = localWeapon.gangDriveby && localWeapon.aim.full;
         in.flags.hasWeapon = localWeapon.valid;
         in.weapon = localWeapon;
@@ -281,6 +287,9 @@ struct NeonJoinClient::Impl {
         in.keys.buttonCircle = car.fire || car.firePress;
         in.flags.aircraft = WorldRPG::Entity::VehicleModels::IsPlaneOrHeliModel(car.model);
         in.keys.shockButtonL = car.horn;           // ShockButtonL, horn
+        in.keys.leftShoulder1 = Controls::IsForcedDigitalOn(Controls::Gta::VehicleSecondaryFire) ||
+                                Controls::IsForcedDigitalOn(Controls::Gta::Action);
+        in.keys.buttonTriangle = Controls::IsForcedDigitalOn(Controls::Gta::EnterExit);
         in.lookLeft = car.lookLeft;                // LeftShoulder2, written only when flags.aircraft
         in.lookRight = car.lookRight;              // RightShoulder2, same
         const auto damage = WorldRPG::Game::PeekDamage();
@@ -350,16 +359,27 @@ struct NeonJoinClient::Impl {
         in.keys.rightShoulder1 = car.handBrake || (localWeapon.gangDriveby && localWeapon.aiming);
         in.keys.buttonCircle = car.fire || car.firePress;
         in.keys.shockButtonL = car.horn;
+        in.keys.leftShoulder1 = Controls::IsForcedDigitalOn(Controls::Gta::VehicleSecondaryFire) ||
+                                Controls::IsForcedDigitalOn(Controls::Gta::Action);
+        in.keys.buttonTriangle = Controls::IsForcedDigitalOn(Controls::Gta::EnterExit);
         in.lookLeft = car.lookLeft;
         in.lookRight = car.lookRight;
         in.model = car.model;
+        in.rightStickX = car.rightStickX;
+        in.rightStickY = car.rightStickY;
+        {
+            const auto pres = WorldRPG::PedQueries::ReadPresentation(ServerWorld::LocalPlayer());
+            in.ducked = pres.ducked;
+            in.choking = pres.choking;
+        }
 
-        // IsSmallKeySyncNeeded, the parts the phone samples. LeftShoulder1, ButtonCircle, ButtonTriangle and m_bPedWalk
-        // have no source in a car and stay 0 on both sides of the compare.
+        // IsSmallKeySyncNeeded (CNetAPI.cpp:480-483), the parts the phone samples.
         const WorldRPG::VehicleSync::FullKeys& last = lastSentDriverKeys;
         const bool aircraft = WorldRPG::Entity::VehicleModels::IsPlaneOrHeliModel(static_cast<uint32_t>(car.model));
         bool needed = aircraft && (in.lookLeft != lastSentLookLeft || in.lookRight != lastSentLookRight);
-        needed = needed || in.keys.buttonCircle != last.buttonCircle || in.keys.rightShoulder1 != last.rightShoulder1 || in.keys.analogSquare != last.analogSquare ||
+        needed = needed || in.keys.buttonCircle != last.buttonCircle || in.keys.rightShoulder1 != last.rightShoulder1 ||
+                 in.keys.leftShoulder1 != last.leftShoulder1 || in.keys.buttonTriangle != last.buttonTriangle ||
+                 in.keys.analogSquare != last.analogSquare ||
                  in.keys.analogCross != last.analogCross || in.keys.shockButtonL != last.shockButtonL;
         // Stick: a change of more than 32 on either axis. LeftStickY is 0 in a car, so the desktop's analog-move rate
         // limit (both axes inside 1..127 or -127..-1) never applies and the change is sent at once.
@@ -668,12 +688,13 @@ struct NeonJoinClient::Impl {
         uint8_t keys = WeaponButtons(foot, localWeapon);
         const uint8_t weaponButtons = keys;
         if (foot.duck) keys |= 0x40;
-        // SFullKeysyncSync bButtonCross (0x08, sprint) and bButtonSquare (0x04, jump); SyncStructures.h 1004-1012.
+        // SFullKeysyncSync (SyncStructures.h 1004-1013): L1 Action, R1 Aim, Square Jump, Cross Sprint,
+        // Circle Fire, Triangle Enter/Exit, ShockL Duck, PedWalk Walk.
         if (foot.sprint) keys |= 0x08;
         if (foot.jump) keys |= 0x04;
-        // m_bPedWalk (0x80) is the PC walk key in GetCurrentControllerState. A touch phone has no walk key (slow walking
-        // is a small stick), so the bit stays clear. It used to be set for any speed up to 0.16, which made desktop
-        // observers play the walk cycle while the phone player ran (device 2026-11-14).
+        if (foot.leftShoulder1) keys |= 0x01;
+        if (foot.buttonTriangle) keys |= 0x20;
+        if (foot.pedWalk) keys |= 0x80;
         // SPlayerPuresyncFlags (SyncStructures.h:607-635), 15 bits.
         const auto localPres = WorldRPG::PedQueries::ReadPresentation(ServerWorld::LocalPlayer());
         const bool onGround = localPres.hasOnGround ? localPres.onGround : true;
@@ -882,10 +903,11 @@ struct NeonJoinClient::Impl {
             std::clamp(std::lround(4095.0 * ((static_cast<double>(cameraWrapped) + pi) / (2.0 * pi))), 0L, 4095L));
         uint8_t keys = weaponButtons;
         if (foot.duck) keys |= 0x40;
-        // SFullKeysyncSync bButtonCross (0x08, sprint) and bButtonSquare (0x04, jump); SyncStructures.h 1004-1012.
         if (foot.sprint) keys |= 0x08;
         if (foot.jump) keys |= 0x04;
-        // m_bPedWalk stays clear (see SendPureSync).
+        if (foot.leftShoulder1) keys |= 0x01;
+        if (foot.buttonTriangle) keys |= 0x20;
+        if (foot.pedWalk) keys |= 0x80;
         const auto localPres = WorldRPG::PedQueries::ReadPresentation(ServerWorld::LocalPlayer());
         BitStreamWriter w;
         w.Write(static_cast<uint8_t>(31));
@@ -1099,7 +1121,7 @@ struct NeonJoinClient::Impl {
     // z velocity, MIN_ROTATION_DIFF 0.1 with a wrap at 360, and an exact compare for turn velocity. A
     // vehicle is written only when a field changed (bSyncVehicle). All changed vehicles go in one
     // packet 56, unreliable sequenced. A vehicle seen for the first time sends its full state.
-    // Derailed, in-water and trailer fields have no verified Android source yet.
+    // Trailer chain still has no verified Android source. Derailed/in-water use HostedCar + vehicle flags.
     // CNetAPI::IsCameraSyncNeeded + WriteCameraSync (CNetAPI.cpp:561-571, 2036-2073).
     void SendCameraSyncOutbound() {
         if (!net || !net->IsConnected()) return;
@@ -1184,6 +1206,10 @@ struct NeonJoinClient::Impl {
             update.vehicleId = car.id;
             update.timeContext = WorldRPG::ServerWorld::SyncTimeContext(car.id);
             update.engineOn = car.engineOn;
+            update.inWater = car.inWater;
+            WorldRPG::Script::VehicleOutboundSyncState vehOut;
+            WorldRPG::Script::VehicleCopyOutboundSyncState(car.id, vehOut);
+            update.derailed = vehOut.derailed || car.derailed;
             const bool engineChanged = firstSeen || last.engineOn != car.engineOn;
             last.engineOn = car.engineOn;
 
@@ -1227,8 +1253,12 @@ struct NeonJoinClient::Impl {
                 last.health = car.health;
             }
 
+            const bool waterChanged = firstSeen || last.inWater != update.inWater;
+            const bool derailedChanged = firstSeen || last.derailed != update.derailed;
+            last.inWater = update.inWater;
+            last.derailed = update.derailed;
             if (update.syncPosition || update.syncRotation || update.syncVelocity || update.syncTurnVelocity ||
-                update.syncHealth || engineChanged) updates.push_back(update);
+                update.syncHealth || engineChanged || waterChanged || derailedChanged) updates.push_back(update);
             next.emplace(car.id, last);
         }
         lastUnoccupied.swap(next);

@@ -1406,6 +1406,8 @@ void ServerBreakObject(uint32_t id) {
     if (Object* obj = Live(id)) {
         obj->respawning = obj->respawn;
     }
+    // CObjectRPCs::BreakObject -> CClientObject::Break (native CObject::Break).
+    WorldNative::BreakObject(id);
 }
 
 void ServerRespawnObject(uint32_t id) {

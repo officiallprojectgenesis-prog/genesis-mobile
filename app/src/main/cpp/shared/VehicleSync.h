@@ -208,7 +208,10 @@ struct DriverKeysyncIn {
     int16_t rightStickY = 0;
     bool lookLeft = false;       // planes and helicopters only
     bool lookRight = false;
+    bool ducked = false;        // SKeysyncFlags bIsDucked
+    bool choking = false;      // SKeysyncFlags bIsChoking
 };
+
 
 // Writes the body of packet 31 in the vehicle form (desktop CNetAPI::WriteKeysync with bSyncingVehicle set, CNetAPI.cpp
 // 729-828), in the order the server reader CKeysyncPacket::Read consumes it. The caller writes the packet id (31) first.

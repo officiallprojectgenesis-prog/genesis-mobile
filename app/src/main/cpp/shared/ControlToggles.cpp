@@ -327,4 +327,11 @@ void ClearAllForced() {
     g_forcedAnalogSet.fill(0);
 }
 
+bool IsForcedDigitalOn(Gta control) {
+    const size_t i = static_cast<size_t>(control);
+    if (i >= kGtaControlCount) return false;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_forcedDigital[i] == 2u;
+}
+
 }  // namespace WorldRPG::Controls

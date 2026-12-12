@@ -582,8 +582,13 @@ void WriteDriverKeysync(Writer& w, const DriverKeysyncIn& in) {
     WriteFloatAsBits(w, 12, -kPi, kPi, wrapPi(in.cameraRotation));
 
     // SKeysyncFlags, 4 bits (SyncStructures.h 920-937): ducked, choking, akimbo target up, syncing vehicle.
-    // Only bSyncingVehicle is set: the driver is in seat 0 (CNetAPI 748).
-    WriteBitsValue(w, (in.seat == 0 ? 8u : 0u) | (in.weapon.aim.akimboUp ? 4u : 0u), 4);
+    // CNetAPI.cpp:747-750.
+    unsigned keyFlags = 0;
+    if (in.ducked) keyFlags |= 1u;
+    if (in.choking) keyFlags |= 2u;
+    if (in.weapon.aim.akimboUp) keyFlags |= 4u;
+    if (in.seat == 0) keyFlags |= 8u;
+    WriteBitsValue(w, keyFlags, 4);
 
     // Handbrake shares RightShoulder1 with aim. The server still expects a weapon block.
     if (in.keys.buttonCircle || in.keys.rightShoulder1)

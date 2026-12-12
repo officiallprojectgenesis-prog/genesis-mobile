@@ -484,11 +484,13 @@ void RpcSetWorldWaterLevel(float level, bool includeWorldNonSeaLevel, bool inclu
     }
     g_worldLevel = level;
     if (includeOutsideWorldLevel) g_outsideLevel = level;
+    WorldNative::SetWorldWaterLevel(level, false);
 }
 
 void RpcResetWorldWaterLevel() {
     g_worldLevel = 0.f;
     g_outsideLevel = 0.f;
+    WorldNative::SetWorldWaterLevel(0.f, true);
 }
 
 void RpcSetElementWaterLevel(uint32_t id, float level) {

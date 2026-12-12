@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed — behavioural parity area pass 2 (keysync, vehicle flags, native RPCs)
+
+- **Keysync fixed controls**: on-foot / driver `LeftShoulder1`, `ButtonTriangle`, and on-foot `PedWalk` from `Controls::IsForcedDigitalOn` (+ `CPad::GetExitVehicle` for triangle); driver keysync `bIsDucked` / `bIsChoking` from `PedQueries`; hydraulics `RightStickX/Y` from `CPad` NewState (+4/+6) when upgrade 1087 is present (`NeonJoinProtocol.cpp`, `GameEngine.cpp`, `VehicleSync.cpp`, `CNetAPI.cpp:729-828`, `CClientPad.cpp:240-260`). Not yet run on a device.
+- **Vehicle pure-sync ground/water**: occupied `onGround` from `CVehicle::GetNumContactWheels` (vtable 56); driver `inWater` from local ped presentation until a verified `CVehicle::IsInWater` offset exists (`NeonJoinProtocol.cpp`, `GameEngine.cpp`, `CNetAPI.cpp:1773-1774`). Trains, trailers, goggles and heli searchlight stay fixed.
+- **Unoccupied sync**: derailed from Lua outbound vehicle state; hosted `inWater` left false (no verified vehicle water bit). Boat Z tolerance and damage model still open.
+- **Vehicle / world RPCs → GTA**: paintjob, sirens, override lights, taxi light, dirt, wheel/door/light/panel damage, `BREAK_OBJECT`, and world water level call `WorldNative` (game-thread `GameTasks::Defer` from the existing net-thread RPC path, same pattern as upgrades) (`LuaVehicleApi.cpp`, `LuaWorldObjectApi.cpp`, `LuaWaterApi.cpp`). Plate, handling, gravity and traffic lights stay Lua-only (no native setter). Upgrades were already native. Not yet run on a device.
+- **Bitstream `0x003D`**: still deferred. ENTITY_ADD drops, latent transfer buffer and post-join disconnect teardown remain open.
+
 ### Fixed — behavioural parity area pass (networking + Lua events)
 
 - **Player pure sync flags**: `bIsOnGround` / `bHasContact` / contact ElementID + contact-relative position from `PedQueries`; velocity bit only when moving (`NeonJoinProtocol.cpp`, `SPlayerPuresyncFlags` / `CNetAPI.cpp`). Goggles, stealth aim, anim interrupt and climb hang still fixed. Not yet run on a device.
