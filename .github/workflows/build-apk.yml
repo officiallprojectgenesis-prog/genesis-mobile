@@ -1,0 +1,92 @@
+name: Build Project Genesis Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout genesis-mobile
+        uses: actions/checkout@v4
+        with:
+          path: genesis-mobile
+
+      - name: Checkout PR #135 Shared/transport (san-andreas-online)
+        run: |
+          git init san-andreas-online
+          cd san-andreas-online
+          git remote add origin https://github.com/Dryxio/san-andreas-online.git
+          git fetch --depth 1 origin pull/135/head:pr135
+          git checkout pr135
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Install NDK and CMake via preinstalled sdkmanager
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;25.1.8937393" "cmake;3.22.1"
+
+      - name: Grant execute permission for gradlew
+        working-directory: genesis-mobile
+        run: chmod +x gradlew
+
+      - name: Build Release APK
+        working-directory: genesis-mobile
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare Release Assets & version.json
+        run: |
+          mkdir -p release_assets
+          APK_PATH=$(find genesis-mobile/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Release APK not found!"
+            exit 1
+          fi
+          cp "$APK_PATH" release_assets/Project-Genesis-Mobile.apk
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          cat > release_assets/version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/Project-Genesis-Mobile.apk"
+          }
+          EOF
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Project-Genesis-Mobile-Release-APK
+          path: release_assets/Project-Genesis-Mobile.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            release_assets/Project-Genesis-Mobile.apk \
+            release_assets/version.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Project Genesis Mobile ${TAG}" \
+            --notes "Signed Release APK for Project Genesis Mobile (in-place updatable, auto-updater enabled)." \
+            --latest

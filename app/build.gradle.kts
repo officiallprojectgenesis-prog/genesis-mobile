@@ -12,19 +12,20 @@ val envFile = rootProject.file(".env")
 if (envFile.exists()) {
     FileInputStream(envFile).use { envProperties.load(it) }
 }
-val launcherTitle = envProperties.getProperty("LAUNCHER_TITLE", "MTA:SA Neon Android")
+val launcherTitle = envProperties.getProperty("LAUNCHER_TITLE", "Project Genesis")
 // Older .env files explicitly set the original default label.
-val launcherPlayButtonText = envProperties.getProperty("LAUNCHER_PLAY_BUTTON_TEXT", "").trim()
+val launcherPlayButtonText = envProperties.getProperty("LAUNCHER_PLAY_BUTTON_TEXT", "თამაშის გაშვება").trim()
     .takeUnless { it == "Play" }.orEmpty()
-val defaultServerName = envProperties.getProperty("DEFAULT_SERVER_NAME", "MTA Neon Server")
-val defaultServerIp = envProperties.getProperty("DEFAULT_SERVER_IP", "127.0.0.1")
-val defaultServerPort = envProperties.getProperty("DEFAULT_SERVER_PORT", "22003")
+val defaultServerName = envProperties.getProperty("DEFAULT_SERVER_NAME", "Project : Genesis")
+val defaultServerIp = envProperties.getProperty("DEFAULT_SERVER_IP", "projectgenesis.duckdns.org")
+val defaultServerPort = envProperties.getProperty("DEFAULT_SERVER_PORT", "30123")
+val defaultAsePort = envProperties.getProperty("DEFAULT_ASE_PORT", "30121")
 val defaultServerLogoUrl = envProperties.getProperty("DEFAULT_SERVER_LOGO_URL", "")
 val uiDisconnectUrl = envProperties.getProperty("UI_DISCONNECT_URL", "")
-val defaultPlayerNick = envProperties.getProperty("DEFAULT_PLAYER_NICK", "Player")
+val defaultPlayerNick = envProperties.getProperty("DEFAULT_PLAYER_NICK", "GenesisPlayer")
 val gameAssetsDir = envProperties.getProperty("GAME_ASSETS_DIR", "./game_assets")
 val deviceAssetsPath = envProperties.getProperty("DEVICE_ASSETS_PATH", "/sdcard/Android/data/com.saonline.neonlauncher/files/game_assets")
-val cdnRootUrl = envProperties.getProperty("CDN_ROOT_URL", "")
+val cdnRootUrl = envProperties.getProperty("CDN_ROOT_URL", "https://huggingface.co/datasets/WorldRPG/worldrpg-game-files/resolve")
 
 // PC Network compatibility: the x86 netc.dll runs under emulation (cpp/netemu).
 // NETC_BUNDLE_IN_ASSETS=true ships the DLLs named by NETC_OFFICIAL_DLL / NETC_FORK_DLL
@@ -59,14 +60,15 @@ android {
         applicationId = "com.saonline.neonlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.0.0-alpha.10"
+        val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = ciBuildNumber + 10
+        versionName = "1.0.$ciBuildNumber"
 
         resValue("string", "app_name", launcherTitle)
 
         // Restrict packaged resources to active locales. No density filter: a
         // single density bucket made every other screen scale one bitmap set.
-        resourceConfigurations += listOf("en", "pt", "es", "de", "zh-rCN", "b+zh+Hans", "ru")
+        resourceConfigurations += listOf("en", "ka", "pt", "es", "de", "zh-rCN", "b+zh+Hans", "ru")
 
         ndk {
             // Somente arm64-v8a: o libGTASA.so do GTA SA Mobile 2.10 (War Drum) e'
@@ -95,6 +97,7 @@ android {
         buildConfigField("String", "DEFAULT_SERVER_IP", "\"${defaultServerIp}\"")
         buildConfigField("String", "DEFAULT_SERVER_LOGO_URL", "\"${defaultServerLogoUrl.replace("\"", "\\\"")}\"")
         buildConfigField("int", "DEFAULT_SERVER_PORT", defaultServerPort)
+        buildConfigField("int", "DEFAULT_ASE_PORT", defaultAsePort)
         buildConfigField("String", "UI_DISCONNECT_URL", "\"${uiDisconnectUrl}\"")
         buildConfigField("String", "DEFAULT_PLAYER_NICK", "\"${defaultPlayerNick.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GAME_ASSETS_DIR", "\"${gameAssetsDir.replace("\\", "\\\\")}\"")
@@ -106,23 +109,29 @@ android {
         buildConfigField("String", "NETC_FORK_DOWNLOAD_URL", javaString(netcForkDownloadUrl))
     }
 
-    // Release signing from keystore.properties (git-ignored): storeFile, storePassword, keyAlias, keyPassword.
+    // Release signing: prefer keystore.properties if present, otherwise use bundled genesis-release.jks
+    // so GitHub Actions & local builds produce identically signed, in-place updatable APKs.
     val keystoreFile = rootProject.file("keystore.properties")
-    val releaseSigning = if (keystoreFile.exists()) {
-        val props = Properties().apply { FileInputStream(keystoreFile).use { load(it) } }
-        signingConfigs.create("release") {
+    val releaseSigning = signingConfigs.create("release") {
+        if (keystoreFile.exists()) {
+            val props = Properties().apply { FileInputStream(keystoreFile).use { load(it) } }
             storeFile = file(props.getProperty("storeFile"))
             storePassword = props.getProperty("storePassword")
             keyAlias = props.getProperty("keyAlias")
             keyPassword = props.getProperty("keyPassword")
+        } else {
+            storeFile = file("genesis-release.jks")
+            storePassword = System.getenv("GENESIS_KEYSTORE_PASSWORD") ?: "genesis2026"
+            keyAlias = System.getenv("GENESIS_KEY_ALIAS") ?: "genesis"
+            keyPassword = System.getenv("GENESIS_KEY_PASSWORD") ?: "genesis2026"
         }
-    } else null
+    }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (releaseSigning != null) signingConfig = releaseSigning
+            signingConfig = releaseSigning
         }
         debug {
             isMinifyEnabled = false

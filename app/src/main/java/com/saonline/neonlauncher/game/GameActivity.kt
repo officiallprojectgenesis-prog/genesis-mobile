@@ -63,11 +63,15 @@ class GameActivity : AppCompatActivity() {
      * @param nickname Player nickname (ASCII-only)
      * @param joinProfile The selected mode for this connection and its retries
      */
+    private external fun nativeSetGenesisRpName(rpName: String)
     private external fun nativeConnect(ip: String, port: Int, nickname: String, joinProfile: Int): Boolean
 
-    private fun connectToServer(): Boolean = nativeConnect(
-        serverIp, serverPort, prefsManager.username, intent.getIntExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, 0)
-    )
+    private fun connectToServer(): Boolean {
+        nativeSetGenesisRpName(prefsManager.displayNick)
+        return nativeConnect(
+            serverIp, serverPort, prefsManager.username, intent.getIntExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, 0)
+        )
+    }
 
     /** Coordinates are pixels in the client surface. */
     private external fun nativeOnTouch(x: Float, y: Float, action: Int, pointerId: Int)
@@ -214,9 +218,9 @@ class GameActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Extract server parameters from intent
-        serverIp = intent.getStringExtra(EXTRA_SERVER_IP)?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_IP
-        serverPort = intent.getIntExtra(EXTRA_SERVER_PORT, BuildConfig.DEFAULT_SERVER_PORT)
+        // Lock connection strictly to Project Genesis server
+        serverIp = BuildConfig.DEFAULT_SERVER_IP
+        serverPort = BuildConfig.DEFAULT_SERVER_PORT
 
         val assetPath = NativeAssetBridge(this).getReadyStoragePath()
         if (assetPath == null) {

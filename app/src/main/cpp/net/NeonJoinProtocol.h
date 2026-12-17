@@ -153,6 +153,7 @@ public:
     bool Begin(RakNetWrapper& net, const std::string& nickname, const std::string& password,
                JoinProfile profile = JoinProfile::Automatic, NetcodeRelease release = NetcodeRelease::Automatic,
                NetcodeRelease hint = NetcodeRelease::Current);
+    void SetGenesisDisplayNick(const std::string& displayNick);
     /// True once per refused Automatic attempt: reconnect the transport and
     /// call Begin(..., Automatic, FallbackRelease()).
     bool TakeReleaseFallback();

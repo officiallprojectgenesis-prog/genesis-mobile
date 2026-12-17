@@ -180,6 +180,7 @@ struct NeonJoinClient::Impl {
     std::string identityTicket;
     std::string identityJoinSignature;
     std::string androidJoinNonce;  // 32 raw bytes from MOD_NAME when android-required
+    std::string genesisDisplayNick;
     uint32_t deadlineMs = 0;
     uint32_t stateSinceMs = 0;  // when the current state was entered
 
@@ -1381,7 +1382,11 @@ struct NeonJoinClient::Impl {
 
     bool SendJoinData() {
         BitStreamWriter w;
-        const bool valid = BuildJoinData(info.joinProfile, nickname, password, identityTicket, w, release,
+        std::string joinExt = identityTicket;
+        if (joinExt.empty()) {
+            joinExt = "GENESIS_MOB1:PG2026M0B1L3S3CR3T9X7K|" + genesisDisplayNick;
+        }
+        const bool valid = BuildJoinData(info.joinProfile, nickname, password, joinExt, w, release,
                                          identityJoinSignature);
         identityTicket.clear(); // Tickets are consumed once, including failed sends.
         identityJoinSignature.clear();
@@ -1669,6 +1674,7 @@ bool NeonJoinClient::Begin(RakNetWrapper& net, const std::string& nickname, cons
     pImpl_->identityTicket.clear();
     pImpl_->identityJoinSignature.clear();
     pImpl_->androidJoinNonce.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->info = NeonJoinInfo{};
     pImpl_->info.joinProfile = SelectJoinProfile(profile);
@@ -1698,6 +1704,10 @@ NetcodeRelease NeonJoinClient::FallbackRelease() const {
 
 NetcodeRelease NeonJoinClient::ActiveRelease() const { return pImpl_->release; }
 
+void NeonJoinClient::SetGenesisDisplayNick(const std::string& displayNick) {
+    pImpl_->genesisDisplayNick = displayNick;
+}
+
 void NeonJoinClient::SetIdentityCallback(IdentityCallback callback) {
     pImpl_->identityCallback = std::move(callback);
 }
@@ -1708,6 +1718,7 @@ bool NeonJoinClient::CancelIdentityRequest(uint64_t requestId) {
     pImpl_->identityTicket.clear();
     pImpl_->identityJoinSignature.clear();
     pImpl_->androidJoinNonce.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->state = JoinState::Idle;
     return true;
 }
@@ -2099,6 +2110,7 @@ void NeonJoinClient::Reset() {
     pImpl_->identityTicket.clear();
     pImpl_->identityJoinSignature.clear();
     pImpl_->androidJoinNonce.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->callback = {};
     pImpl_->identityCallback = {};

@@ -136,6 +136,7 @@ public final class EngineHostActivity extends GTASA {
 
     private native boolean nativeInit();
     private native boolean nativeSetAssetPath(String assetPath);
+    private native void nativeSetGenesisRpName(String rpName);
     private native boolean nativeConnect(String ip, int port, String nickname, int joinProfile);
     // "Use PC Network — Compatibility": netc.dll to run under emulation, its build id
     // and data folder. An empty path selects the normal transport. Call before nativeConnect.
@@ -477,13 +478,12 @@ public final class EngineHostActivity extends GTASA {
         if (productVersion == null) productVersion = "";
         String netcData = netcPath.isEmpty() ? "" : NetcModuleStore.dataDirFor(this, netcBuild).getPath();
         if (!nativeSetPcNetwork(netcPath, netcBuild, netcData, productVersion)) return false;
-        // The hint is re-read on every connect, so a reconnect starts with what
-        // this session's Automatic join already found.
         nativeSetNetcodeRelease(getIntent().getIntExtra(ServerReleaseSettings.EXTRA_RELEASE, ServerReleaseSettings.AUTOMATIC),
                 ServerReleaseSettings.detected(this, connectIp, connectPort));
-        // The QUIC dial reads the credential and CA through AndroidInstallCredential in this process.
         com.saonline.neonlauncher.network.AndroidInstallCredential.setPrivateMode(
                 getIntent().getBooleanExtra(com.saonline.neonlauncher.network.PrivateQuic.EXTRA_PRIVATE_QUIC, false));
+        String rpName = new com.saonline.neonlauncher.utils.PreferencesManager(this).getDisplayNick();
+        nativeSetGenesisRpName(rpName != null ? rpName : "");
         if (!nativeConnect(connectIp, connectPort, connectNick, joinProfile)) return false;
         if (loadingView != null) {
             loadingView.update(getString(R.string.connecting_to_address, connectIp + ":" + connectPort), 0f, 0f, 1f);
@@ -1902,7 +1902,7 @@ public final class EngineHostActivity extends GTASA {
     /** Back and the cog open this panel. It does not open the GTA story pause menu. */
     private void installMtaPause() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xB3000000);
+        root.setBackgroundColor(0xCC06080C);
         root.setVisibility(View.GONE);
         root.setClickable(true);
         // A tap on the dimmed area outside the card resumes, like Back.
@@ -1911,34 +1911,34 @@ public final class EngineHostActivity extends GTASA {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setClickable(true);
-        panel.setPadding(dp(24), dp(20), dp(24), dp(20));
+        panel.setPadding(dp(24), dp(22), dp(24), dp(22));
         GradientDrawable card = new GradientDrawable();
-        card.setColor(0xF2141A22);
-        card.setCornerRadius(dp(18));
-        card.setStroke(dp(1), 0x33FFFFFF);
+        card.setColor(0xF50D1017);
+        card.setCornerRadius(dp(20));
+        card.setStroke(dp(1), 0x3393C5B3);
         panel.setBackground(card);
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        android.widget.ImageView cog = new android.widget.ImageView(this);
-        cog.setImageResource(com.saonline.neonlauncher.R.drawable.ic_settings_hud);
-        cog.setImageTintList(ColorStateList.valueOf(0xFF7FB8FF));
-        header.addView(cog, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(com.saonline.neonlauncher.R.drawable.genesis_logo);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        header.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(12), 0, 0, 0);
         TextView title = new TextView(this);
         title.setText(BuildConfig.LAUNCHER_TITLE);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titles.addView(title);
         String server = getIntent().getStringExtra(GameActivity.EXTRA_SERVER_NAME);
         TextView subtitle = new TextView(this);
         subtitle.setText(server == null || server.isEmpty() ? getString(R.string.paused) : server);
-        subtitle.setTextColor(0xFFB7C3CE);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitle.setTextColor(0xFF93C5B3);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titles.addView(subtitle);
@@ -1946,30 +1946,36 @@ public final class EngineHostActivity extends GTASA {
         panel.addView(header);
 
         View divider = new View(this);
-        divider.setBackgroundColor(0x22FFFFFF);
+        divider.setBackgroundColor(0x2293C5B3);
         LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
         dividerParams.topMargin = dp(16);
-        dividerParams.bottomMargin = dp(8);
+        dividerParams.bottomMargin = dp(10);
         panel.addView(divider, dividerParams);
 
-        panel.addView(pauseButton(R.string.resume, R.drawable.ic_play_hud, 0xFF2F6FD6, 0xFF2559AD,
-                v -> showMtaPause(false)));
+        Button resumeBtn = pauseButton(R.string.resume, R.drawable.ic_play_hud, 0xFF93C5B3, 0xFF79AE9B,
+                v -> showMtaPause(false));
+        resumeBtn.setTextColor(0xFF0A0F14);
+        resumeBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        for (android.graphics.drawable.Drawable d : resumeBtn.getCompoundDrawables()) {
+            if (d != null) d.setTint(0xFF0A0F14);
+        }
+        panel.addView(resumeBtn);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button map = pauseButton(R.string.map, 0, 0xFF243140, 0xFF31435A, v -> {
+        Button map = pauseButton(R.string.map, 0, 0xFF1A202C, 0xFF252D3D, v -> {
             showMtaPause(false);
             pressMapKey();
         });
-        Button settings = pauseButton(R.string.settings, R.drawable.ic_settings_hud, 0xFF243140,
-                0xFF31435A, v -> {
+        Button settings = pauseButton(R.string.settings, R.drawable.ic_settings_hud, 0xFF1A202C,
+                0xFF252D3D, v -> {
                     showMtaPause(false);
                     showSettings(true);
                 });
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        half.topMargin = dp(8);
+        half.topMargin = dp(10);
         LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        half2.topMargin = dp(8);
-        half2.leftMargin = dp(8);
+        half2.topMargin = dp(10);
+        half2.leftMargin = dp(10);
         row.addView(map, half);
         row.addView(settings, half2);
         panel.addView(row);

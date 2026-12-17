@@ -29,6 +29,7 @@ import com.saonline.neonlauncher.network.ServerReleaseSettings
 import com.saonline.neonlauncher.game.EngineDiagnostics
 import com.saonline.neonlauncher.game.GameActivity
 import com.saonline.neonlauncher.network.ServerInfo
+import com.saonline.neonlauncher.utils.AppUpdater
 import com.saonline.neonlauncher.utils.PreferencesManager
 import com.saonline.neonlauncher.utils.NativeAssetBridge
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         FullscreenWindows.apply(window, binding.root)
         EngineDiagnostics.checkForFailure(this)
+        AppUpdater.resumePendingInstall(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -122,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         title = BuildConfig.LAUNCHER_TITLE
+        AppUpdater.checkForUpdates(this)
         applyWindowInsets()
         lifecycleScope.launch {
             val wallpaper = withContext(Dispatchers.IO) {
@@ -130,15 +133,7 @@ class MainActivity : AppCompatActivity() {
             binding.wallpaper.setImageBitmap(wallpaper)
         }
         setupNavigation(state)
-        gameFilesModel.transferState.observe(this) {
-            val settings = supportFragmentManager.findFragmentByTag(Tab.SETTINGS.tag) as? SettingsFragment
-            if (selectedTab == Tab.SETTINGS && !isTransferringGameFiles) settings?.updateEngineTestButton()
-        }
-        binding.quickConnect.setOnClickListener {
-            showTab(Tab.SERVERS)
-            val browser = supportFragmentManager.findFragmentByTag(Tab.SERVERS.tag) as ServerBrowserFragment
-            browser.openAddressDialog(quick = true)
-        }
+
         binding.quit.setOnClickListener { finish() }
     }
 
@@ -167,7 +162,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupNavigation(saved: Bundle?) {
         binding.navServers.setOnClickListener { showTab(Tab.SERVERS) }
-        binding.navFiles.setOnClickListener { showTab(Tab.FILES) }
         binding.navSettings.setOnClickListener { showTab(Tab.SETTINGS) }
         val restored = Tab.values().firstOrNull { it.tag == saved?.getString("launcher_tab") }
         showTab(restored ?: if (saved?.getBoolean("settings_open") == true) Tab.SETTINGS else Tab.SERVERS)
@@ -180,7 +174,6 @@ class MainActivity : AppCompatActivity() {
         }
         selectedTab = tab
         binding.navServers.isSelected = tab == Tab.SERVERS
-        binding.navFiles.isSelected = tab == Tab.FILES
         binding.navSettings.isSelected = tab == Tab.SETTINGS
         val fm = supportFragmentManager
         val transaction = fm.beginTransaction().setReorderingAllowed(true)
@@ -188,8 +181,8 @@ class MainActivity : AppCompatActivity() {
             fm.findFragmentByTag(other.tag)?.let { transaction.hide(it).setMaxLifecycle(it, Lifecycle.State.STARTED) }
         }
         val screen = fm.findFragmentByTag(tab.tag) ?: when (tab) {
-            Tab.SERVERS -> ServerBrowserFragment()
-            Tab.FILES -> GameFilesFragment()
+            Tab.SERVERS -> GenesisHomeFragment()
+            Tab.FILES -> GenesisHomeFragment()
             Tab.SETTINGS -> SettingsFragment()
         }.also { transaction.add(R.id.fragmentContainer, it, tab.tag) }
         transaction.show(screen).setMaxLifecycle(screen, Lifecycle.State.RESUMED).commitNow()
@@ -200,6 +193,15 @@ class MainActivity : AppCompatActivity() {
         (supportFragmentManager.findFragmentByTag(Tab.FILES.tag) as GameFilesFragment).requestTransfer()
     }
 
+    fun launchLockedServer() {
+        val lockedServer = ServerInfo(
+            name = BuildConfig.DEFAULT_SERVER_NAME,
+            ip = BuildConfig.DEFAULT_SERVER_IP,
+            port = BuildConfig.DEFAULT_SERVER_PORT
+        )
+        launchGame(lockedServer)
+    }
+
     /**
      * Opens the real GTA activity. That host draws the world and the MobileSA
      * touch controls. The blank GameActivity surface only pumped the network.
@@ -207,6 +209,9 @@ class MainActivity : AppCompatActivity() {
     fun launchGame(server: ServerInfo) {
         if (checkingGameAssets) return
         checkingGameAssets = true
+        val lockedIp = BuildConfig.DEFAULT_SERVER_IP
+        val lockedPort = BuildConfig.DEFAULT_SERVER_PORT
+        val lockedName = BuildConfig.DEFAULT_SERVER_NAME
         lifecycleScope.launch {
             try {
                 val netcBuild = PcNetworkSettings.buildFor(server)
@@ -235,18 +240,17 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
                 game.launch(Intent(this@MainActivity, EngineHostActivity::class.java).apply {
-                    // QUIC dials quic://host and the listener's own UDP port; the settings below stay keyed by the classic endpoint.
-                    putExtra(GameActivity.EXTRA_SERVER_IP, privateQuic?.let { "quic://" + it.host } ?: server.ip)
-                    putExtra(GameActivity.EXTRA_SERVER_PORT, privateQuic?.port ?: server.port)
-                    putExtra(PrivateQuic.EXTRA_PRIVATE_QUIC, privateQuic != null)
-                    putExtra(GameActivity.EXTRA_SERVER_NAME, server.name)
-                    putExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, JoinProtocolSettings.read(this@MainActivity, server.ip, server.port))
+                    putExtra(GameActivity.EXTRA_SERVER_IP, lockedIp)
+                    putExtra(GameActivity.EXTRA_SERVER_PORT, lockedPort)
+                    putExtra(PrivateQuic.EXTRA_PRIVATE_QUIC, false)
+                    putExtra(GameActivity.EXTRA_SERVER_NAME, lockedName)
+                    putExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, JoinProtocolSettings.read(this@MainActivity, lockedIp, lockedPort))
                     putExtra(PcNetworkSettings.EXTRA_NETC_PATH, netcPath)
                     putExtra(PcNetworkSettings.EXTRA_NETC_BUILD, netcBuild.id)
                     putExtra(PcNetworkSettings.EXTRA_PRODUCT_VERSION, PcNetworkSettings.productVersionFor(server))
-                    putExtra(ServerReleaseSettings.EXTRA_RELEASE, ServerReleaseSettings.read(this@MainActivity, server.ip, server.port))
+                    putExtra(ServerReleaseSettings.EXTRA_RELEASE, ServerReleaseSettings.read(this@MainActivity, lockedIp, lockedPort))
                 })
-                PreferencesManager(this@MainActivity).rememberServer(server.getKey())
+                PreferencesManager(this@MainActivity).rememberServer("$lockedIp:$lockedPort")
             } finally {
                 checkingGameAssets = false
             }

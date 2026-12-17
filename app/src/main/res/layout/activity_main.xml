@@ -6,24 +6,10 @@
     android:orientation="vertical"
     android:background="@color/browser_canvas">
     <FrameLayout
+        android:id="@+id/fragmentContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
-        <ImageView
-            android:id="@+id/wallpaper"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:importantForAccessibility="no"
-            android:scaleType="centerCrop" />
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@drawable/browser_shade" />
-        <FrameLayout
-            android:id="@+id/fragmentContainer"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-    </FrameLayout>
+        android:layout_weight="1" />
 
     <View
         android:layout_width="match_parent"
@@ -41,35 +27,23 @@
             android:layout_width="wrap_content"
             android:layout_height="48dp"
             android:orientation="horizontal"
-            android:gravity="end|center_vertical"
+            android:gravity="center"
             android:paddingHorizontal="12dp">
-            <TextView
-                android:id="@+id/quickConnect"
-                style="@style/BrowserText.Tab"
-                android:text="@string/browser_quick" />
 
             <TextView
                 android:id="@+id/nav_servers"
                 style="@style/BrowserText.Tab"
-                android:text="@string/browser_browse" />
-
-            <TextView
-                android:id="@+id/nav_files"
-                style="@style/BrowserText.Tab"
-                android:drawableStart="@drawable/ic_game_folder"
-                android:drawableTint="@color/browser_tab_text"
-                android:drawablePadding="4dp"
-                android:text="@string/files_title" />
+                android:text="მთავარი" />
 
             <TextView
                 android:id="@+id/nav_settings"
                 style="@style/BrowserText.Tab"
-                android:text="@string/settings" />
+                android:text="პარამეტრები" />
 
             <TextView
                 android:id="@+id/quit"
                 style="@style/BrowserText.Tab"
-                android:text="@string/browser_quit" />
+                android:text="გასვლა" />
         </LinearLayout>
     </HorizontalScrollView>
 </LinearLayout>
