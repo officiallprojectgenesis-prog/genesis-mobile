@@ -162,9 +162,9 @@ public final class MtaDxView extends View {
         return canvasHeight() * 0.5f;
     }
 
-    /** Pan applied to the canvas, in pixels (zero or negative). */
+    /** Pan applied to the canvas, in pixels (disabled so CEF panels stay anchored). */
     float keyboardPanY() {
-        return HudLayout.keyboardPan(canvasHeight(), keyboardInset, keyboardAnchorY());
+        return 0f;
     }
 
     private float touchX(android.view.MotionEvent event) {
