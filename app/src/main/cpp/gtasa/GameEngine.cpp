@@ -3956,6 +3956,10 @@ void ServiceScriptStage() {
                 break;
             }
             if (slot.spawn && !slot.body && !doSpawn) {
+                const int effectiveModel = (slot.model <= 0 || slot.model > 312)
+                    ? ((slot.model == 0 && CanAttachPrivatePlayerData()) ? 0 : 7)
+                    : slot.model;
+                if (!PedModelSettled(effectiveModel)) continue;
                 spawn = slot;
                 slot.spawn = false;
                 doSpawn = true;
