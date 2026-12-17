@@ -10,6 +10,7 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <sys/mman.h>
 
 #include <algorithm>
 #include <array>
@@ -1165,11 +1166,16 @@ bool NativeBreakObject(uint32_t id) {
 
 bool NativeSetGravity(float gravity) {
     // GTASAOffsets.h: verified Gravity float at libGTASA+0x3A0B64 (v2.10).
+    // That literal lives in a read-only segment on Android, so unprotect the page before writing.
+    if (!std::isfinite(gravity)) return true;
     GameTasks::Defer([gravity]() {
         const uintptr_t base = Hook::MemoryPatcher::getLibraryBaseAddress("libGTASA.so");
         if (!base) return true;
-        float* g = reinterpret_cast<float*>(base + 0x3A0B64);
-        if (std::isfinite(gravity)) *g = gravity;
+        const uintptr_t addr = base + 0x3A0B64;
+        Hook::PageGuard guard(addr, sizeof(float), PROT_READ | PROT_WRITE | PROT_EXEC);
+        if (guard.isValid()) {
+            *reinterpret_cast<float*>(addr) = gravity;
+        }
         return true;
     });
     return true;
