@@ -222,6 +222,15 @@ uint32_t AllocBrowser(unsigned width, unsigned height, bool isLocal, bool transp
     return id;
 }
 
+std::string RewriteLocalMtaUrl(const std::string& url, const std::string& owner) {
+    if (owner.empty()) return url;
+    const std::string lower = ToLowerStr(url);
+    if (lower.starts_with("http://mta/local/")) return "http://mta/" + owner + "/" + url.substr(17);
+    if (lower.starts_with("https://mta/local/")) return "https://mta/" + owner + "/" + url.substr(18);
+    if (lower.starts_with("mta://local/")) return "mta://" + owner + "/" + url.substr(12);
+    return url;
+}
+
 std::string TryReadLocalHtmlSource(const std::string& url) {
     // Support http://mta/local/<path> and mta://local/<path> for host/local source lookup.
     std::string rel;
@@ -357,14 +366,16 @@ int OpenExternalURL(lua_State* L) {
 int LoadBrowserURL(lua_State* L) {
     const uint32_t id = ElementIdOf(L, 1);
     if (!id || !lua_isstring(L, 2)) return False(L);
-    const std::string url = lua_tostring(L, 2);
-    if (url.empty()) return False(L);
+    const std::string rawUrl = lua_tostring(L, 2);
+    if (rawUrl.empty()) return False(L);
 
+    std::string url = rawUrl;
     std::string localHtml;
     {
         std::lock_guard<std::mutex> lock(g_browserMu);
         BrowserState* b = FindBrowserLocked(id);
         if (!b) return False(L);
+        url = RewriteLocalMtaUrl(rawUrl, b->owner);
 
         const bool isLocalUrl = IsLocalMtaUrl(url);
         if (b->isLocal && !isLocalUrl) {
