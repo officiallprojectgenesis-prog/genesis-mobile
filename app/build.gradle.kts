@@ -36,8 +36,9 @@ android {
         applicationId = "com.saonline.neonlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.0-alpha.2"
+        val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = ciBuildNumber + 10
+        versionName = "1.0.$ciBuildNumber"
 
         resValue("string", "app_name", launcherTitle)
 
@@ -79,23 +80,29 @@ android {
         buildConfigField("String", "CDN_ROOT_URL", "\"${cdnRootUrl.replace("\\", "\\\\")}\"")
     }
 
-    // Release signing from keystore.properties (git-ignored): storeFile, storePassword, keyAlias, keyPassword.
+    // Release signing: prefer keystore.properties if present, otherwise use bundled genesis-release.jks
+    // so GitHub Actions & local builds produce identically signed, in-place updatable APKs.
     val keystoreFile = rootProject.file("keystore.properties")
-    val releaseSigning = if (keystoreFile.exists()) {
-        val props = Properties().apply { FileInputStream(keystoreFile).use { load(it) } }
-        signingConfigs.create("release") {
+    val releaseSigning = signingConfigs.create("release") {
+        if (keystoreFile.exists()) {
+            val props = Properties().apply { FileInputStream(keystoreFile).use { load(it) } }
             storeFile = file(props.getProperty("storeFile"))
             storePassword = props.getProperty("storePassword")
             keyAlias = props.getProperty("keyAlias")
             keyPassword = props.getProperty("keyPassword")
+        } else {
+            storeFile = file("genesis-release.jks")
+            storePassword = System.getenv("GENESIS_KEYSTORE_PASSWORD") ?: "genesis2026"
+            keyAlias = System.getenv("GENESIS_KEY_ALIAS") ?: "genesis"
+            keyPassword = System.getenv("GENESIS_KEY_PASSWORD") ?: "genesis2026"
         }
-    } else null
+    }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (releaseSigning != null) signingConfig = releaseSigning
+            signingConfig = releaseSigning
         }
         debug {
             isMinifyEnabled = false

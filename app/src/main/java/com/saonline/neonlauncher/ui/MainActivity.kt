@@ -22,6 +22,7 @@ import com.saonline.neonlauncher.network.JoinProtocolSettings
 import com.saonline.neonlauncher.game.EngineDiagnostics
 import com.saonline.neonlauncher.game.GameActivity
 import com.saonline.neonlauncher.network.ServerInfo
+import com.saonline.neonlauncher.utils.AppUpdater
 import com.saonline.neonlauncher.utils.PreferencesManager
 import com.saonline.neonlauncher.utils.NativeAssetBridge
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         EngineDiagnostics.checkForFailure(this)
+        AppUpdater.resumePendingInstall(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -68,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         title = BuildConfig.LAUNCHER_TITLE
+        AppUpdater.checkForUpdates(this)
         applyWindowInsets()
         setupNavigation(state)
         binding.quit.setOnClickListener { finish() }

@@ -22,6 +22,8 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
     private var _binding: FragmentGenesisHomeBinding? = null
     private val binding get() = requireNotNull(_binding)
     private lateinit var prefs: PreferencesManager
+    private var syncingAssets = false
+    private var assetsReady = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         _binding = FragmentGenesisHomeBinding.bind(view)
@@ -49,6 +51,7 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
     }
 
     private fun refreshAssetStatus() {
+        if (syncingAssets) return
         viewLifecycleOwner.lifecycleScope.launch {
             val ready = withContext(Dispatchers.IO) {
                 EngineHostActivity.findReadyGameDirectory(
@@ -57,10 +60,79 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
                 ) != null
             }
             val b = _binding ?: return@launch
-            b.tvAssetsStatus.text = if (ready) {
-                "თამაშის ფაილები მზადაა"
+            assetsReady = ready
+            if (ready) {
+                b.progressAssets.visibility = View.GONE
+                b.btnPlay.isEnabled = true
+                b.btnPlay.text = "თამაშის გაშვება"
+                b.tvAssetsStatus.text = "თამაშის ფაილები მზადაა"
             } else {
-                "პირველ გაშვებამდე სინქრონიზაცია საჭიროა (პარამეტრები)"
+                startAssetSync()
+            }
+        }
+    }
+
+    private fun startAssetSync() {
+        if (syncingAssets) return
+        val b = _binding ?: return
+        syncingAssets = true
+        b.btnPlay.isEnabled = false
+        b.btnPlay.text = "ფაილები იტვირთება..."
+        b.progressAssets.visibility = View.VISIBLE
+        b.progressAssets.isIndeterminate = true
+        b.tvAssetsStatus.text = "თამაშის ფაილების შემოწმება..."
+
+        val bridge = NativeAssetBridge(requireContext().applicationContext)
+        viewLifecycleOwner.lifecycleScope.launch {
+            var syncFailed = false
+            try {
+                bridge.syncAssets().collect { state ->
+                    val current = _binding ?: return@collect
+                    when (state) {
+                        NativeAssetBridge.DownloadState.FetchingManifest -> {
+                            current.progressAssets.isIndeterminate = true
+                            current.tvAssetsStatus.text = "ფაილების სიის შემოწმება..."
+                        }
+                        is NativeAssetBridge.DownloadState.Verifying -> {
+                            val pct = if (state.total > 0) state.current * 100 / state.total else null
+                            if (pct == null) {
+                                current.progressAssets.isIndeterminate = true
+                            } else {
+                                current.progressAssets.isIndeterminate = false
+                                current.progressAssets.progress = pct
+                            }
+                            current.tvAssetsStatus.text = "ფაილების შემოწმება (${state.current}/${state.total})..."
+                        }
+                        is NativeAssetBridge.DownloadState.Syncing -> {
+                            current.progressAssets.isIndeterminate = false
+                            current.progressAssets.progress = state.percent
+                            current.tvAssetsStatus.text =
+                                "თამაშის ფაილების გადმოწერა (${state.current}/${state.total}) · ${state.percent}%"
+                        }
+                        is NativeAssetBridge.DownloadState.Complete -> {
+                            assetsReady = true
+                            current.progressAssets.visibility = View.GONE
+                            current.tvAssetsStatus.text = "თამაშის ფაილები მზადაა (${state.fileCount})"
+                        }
+                        is NativeAssetBridge.DownloadState.Error -> {
+                            syncFailed = true
+                            assetsReady = false
+                            current.progressAssets.visibility = View.GONE
+                            current.tvAssetsStatus.text =
+                                "ფაილების ჩამოტვირთვა ვერ მოხერხდა (${state.detail ?: state.reason.name})"
+                        }
+                    }
+                }
+            } finally {
+                syncingAssets = false
+                _binding?.let { current ->
+                    current.btnPlay.isEnabled = true
+                    current.btnPlay.text = if (assetsReady && !syncFailed) {
+                        "თამაშის გაშვება"
+                    } else {
+                        "ფაილების ჩამოტვირთვა"
+                    }
+                }
             }
         }
     }
@@ -80,6 +152,10 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
     }
 
     private fun attemptPlay() {
+        if (!assetsReady) {
+            startAssetSync()
+            return
+        }
         val rawNick = binding.editNickname.text?.toString().orEmpty().trim()
         when (NicknameRules.check(rawNick)) {
             NicknameRules.Result.EMPTY -> {

@@ -6,9 +6,12 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -45,13 +48,45 @@ jobs:
         working-directory: genesis-mobile
         run: chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: Build Release APK
         working-directory: genesis-mobile
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare Release Assets & version.json
+        run: |
+          mkdir -p release_assets
+          APK_PATH=$(find genesis-mobile/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Release APK not found!"
+            exit 1
+          fi
+          cp "$APK_PATH" release_assets/Project-Genesis-Mobile.apk
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          cat > release_assets/version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/Project-Genesis-Mobile.apk"
+          }
+          EOF
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Project-Genesis-Mobile-Debug-APK
-          path: genesis-mobile/app/build/outputs/apk/debug/*.apk
+          name: Project-Genesis-Mobile-Release-APK
+          path: release_assets/Project-Genesis-Mobile.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            release_assets/Project-Genesis-Mobile.apk \
+            release_assets/version.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Project Genesis Mobile ${TAG}" \
+            --notes "Signed Release APK for Project Genesis Mobile (in-place updatable, auto-updater enabled)." \
+            --latest

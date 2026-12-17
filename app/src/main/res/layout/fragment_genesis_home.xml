@@ -145,6 +145,18 @@
                     android:textColor="@color/browser_muted"
                     android:textSize="11sp" />
 
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progressAssets"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:max="100"
+                    android:visibility="gone"
+                    app:indicatorColor="@color/genesis_mint"
+                    app:trackColor="#222938"
+                    app:trackCornerRadius="4dp"
+                    app:trackThickness="4dp" />
+
             </LinearLayout>
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
