@@ -176,7 +176,7 @@ class MainActivity : AppCompatActivity() {
         }
         val screen = fm.findFragmentByTag(tab.tag) ?: when (tab) {
             Tab.SERVERS -> GenesisHomeFragment()
-            Tab.FILES -> GenesisHomeFragment()
+            Tab.FILES -> GameFilesFragment()
             Tab.SETTINGS -> SettingsFragment()
         }.also { transaction.add(R.id.fragmentContainer, it, tab.tag) }
         transaction.show(screen).setMaxLifecycle(screen, Lifecycle.State.RESUMED).commitNow()
