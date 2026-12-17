@@ -389,9 +389,6 @@ final class BrowserEngine {
 
         WebView webView = new WebView(activity);
         webView.setBackgroundColor(transparent ? Color.TRANSPARENT : Color.WHITE);
-        if (transparent) {
-            webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        }
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
