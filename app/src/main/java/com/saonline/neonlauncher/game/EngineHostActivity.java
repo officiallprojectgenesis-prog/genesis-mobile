@@ -109,6 +109,7 @@ public final class EngineHostActivity extends GTASA {
 
     private native boolean nativeInit();
     private native boolean nativeSetAssetPath(String assetPath);
+    private native void nativeSetGenesisRpName(String rpName);
     private native boolean nativeConnect(String ip, int port, String nickname, int joinProfile);
     private native boolean nativeSetNetworkSerial(String serial);
     private native boolean nativeCancelIdentityRequest(long requestId);
@@ -357,6 +358,8 @@ public final class EngineHostActivity extends GTASA {
     private boolean connectToServer() {
         if (!clientReady || isFinishing() || isDestroyed()) return false;
         int joinProfile = getIntent().getIntExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, 0);
+        String rpName = new PreferencesManager(this).getDisplayNick();
+        nativeSetGenesisRpName(rpName != null ? rpName : "");
         if (!nativeConnect(connectIp, connectPort, connectNick, joinProfile)) return false;
         if (loadingView != null) {
             loadingView.update(getString(R.string.connecting_to_address, connectIp + ":" + connectPort), 0f, 0f, 1f);

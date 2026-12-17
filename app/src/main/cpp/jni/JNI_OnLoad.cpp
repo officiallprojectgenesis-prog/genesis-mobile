@@ -566,6 +566,26 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeResume(JNIEnv* env, jobje
     if (isOwner(env, thiz) && g_state->gameEngine) g_state->gameEngine->resume();
 }
 
+static std::string g_genesisDisplayNick;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_GameActivity_nativeSetGenesisRpName(
+    JNIEnv* env, jobject /*thiz*/, jstring rpName)
+{
+    const std::lock_guard lock(g_stateMutex);
+    if (!rpName) {
+        g_genesisDisplayNick.clear();
+        return;
+    }
+    const char* str = env->GetStringUTFChars(rpName, nullptr);
+    if (str) {
+        g_genesisDisplayNick = str;
+        env->ReleaseStringUTFChars(rpName, str);
+    } else {
+        g_genesisDisplayNick.clear();
+    }
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_saonline_neonlauncher_game_GameActivity_nativeConnect(
     JNIEnv* env, jobject thiz, jstring ip, jint port, jstring nickname, jint joinProfile)
@@ -621,6 +641,9 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeConnect(
     if (!started || !g_state->join->Begin(*g_state->network, normalizedNick, "", profile)) {
         g_state->network->StopNetwork();
         return JNI_FALSE;
+    }
+    if (!g_genesisDisplayNick.empty()) {
+        g_state->join->SetGenesisDisplayNick(g_genesisDisplayNick);
     }
     g_enterServer = true;
     g_sessionOpened = true;
@@ -906,6 +929,10 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeInit(JNIEnv* env, j
 JNIEXPORT jboolean JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetAssetPath(JNIEnv* env, jobject thiz, jstring assetPath) {
     return Java_com_saonline_neonlauncher_game_GameActivity_nativeSetAssetPath(env, thiz, assetPath);
+}
+JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetGenesisRpName(JNIEnv* env, jobject thiz, jstring rpName) {
+    Java_com_saonline_neonlauncher_game_GameActivity_nativeSetGenesisRpName(env, thiz, rpName);
 }
 JNIEXPORT jboolean JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeConnect(

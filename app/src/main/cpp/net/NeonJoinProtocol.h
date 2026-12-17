@@ -144,6 +144,7 @@ public:
     /// Automatic preserves known World RPG legacy endpoints; all others use packet 4.
     bool Begin(RakNetWrapper& net, const std::string& nickname, const std::string& password,
                JoinProfile profile = JoinProfile::Automatic);
+    void SetGenesisDisplayNick(const std::string& displayNick);
     void SetIdentityCallback(IdentityCallback callback);
     bool ProvideIdentityTicket(uint64_t requestId, const std::string& ticket, const std::string& error);
     bool CancelIdentityRequest(uint64_t requestId);

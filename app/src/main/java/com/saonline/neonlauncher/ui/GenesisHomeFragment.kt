@@ -27,7 +27,7 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
         _binding = FragmentGenesisHomeBinding.bind(view)
         prefs = PreferencesManager(requireContext())
 
-        binding.editNickname.setText(prefs.username)
+        binding.editNickname.setText(prefs.displayNick.ifEmpty { prefs.username })
         binding.editNickname.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 attemptPlay()
@@ -97,7 +97,13 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
             Toast.makeText(requireContext(), "სახელი უნდა შეიცავდეს მინიმუმ 3 სიმბოლოს", Toast.LENGTH_SHORT).show()
             return
         }
+        val displayNick = rawNick.trim().replace(Regex("\\s+"), ".").replace("`", "")
+        if (displayNick.toByteArray(Charsets.UTF_8).size > 64) {
+            Toast.makeText(requireContext(), "სახელი ძალიან გრძელია (მაქს. 64 ბაიტი)", Toast.LENGTH_SHORT).show()
+            return
+        }
         prefs.username = asciiNick
+        prefs.displayNick = displayNick
         (activity as? MainActivity)?.launchLockedServer()
     }
 }

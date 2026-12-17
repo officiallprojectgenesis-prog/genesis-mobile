@@ -16,10 +16,15 @@ class PreferencesManager(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    // --- Username ---
+    // --- Username (22-byte ASCII transport nick) ---
     var username: String
         get() = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME
         set(value) = prefs.edit().putString(KEY_USERNAME, value).apply()
+
+    // --- Display Nick (full UTF-8 Georgian/Latin RP name sent via GENESIS_NICK:) ---
+    var displayNick: String
+        get() = prefs.getString(KEY_DISPLAY_NICK, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DISPLAY_NICK, value).apply()
 
     // --- Graphics Quality (0=Low, 1=Medium, 2=High) ---
     var graphicsQuality: Int
@@ -77,6 +82,7 @@ class PreferencesManager(context: Context) {
         private const val PREFS_NAME = "worldrpg_neon_prefs"
 
         private const val KEY_USERNAME = "username"
+        private const val KEY_DISPLAY_NICK = "display_nick"
         private const val KEY_GRAPHICS_QUALITY = "graphics_quality"
         private const val KEY_AUDIO_VOLUME = "audio_volume"
         private const val KEY_TOUCH_SENSITIVITY = "touch_sensitivity"

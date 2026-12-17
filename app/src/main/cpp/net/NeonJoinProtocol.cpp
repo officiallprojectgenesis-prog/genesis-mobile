@@ -146,6 +146,7 @@ struct NeonJoinClient::Impl {
     std::string nickname;
     std::string password;
     std::string identityTicket;
+    std::string genesisDisplayNick;
     uint32_t deadlineMs = 0;
 
     void SetState(JoinState next, const char* detail) {
@@ -1018,7 +1019,11 @@ struct NeonJoinClient::Impl {
 
     bool SendJoinData() {
         BitStreamWriter w;
-        const bool valid = BuildJoinData(info.joinProfile, nickname, password, identityTicket, w);
+        std::string joinExt = identityTicket;
+        if (joinExt.empty() && !genesisDisplayNick.empty()) {
+            joinExt = "GENESIS_NICK:" + genesisDisplayNick;
+        }
+        const bool valid = BuildJoinData(info.joinProfile, nickname, password, joinExt, w);
         identityTicket.clear(); // Tickets are consumed once, including failed sends.
         if (!valid) return false;
         JOIN_LOGI("NeonJoin: sending logical packet %u profile=%s platform=android bitstream=0x30",
@@ -1245,11 +1250,16 @@ bool NeonJoinClient::Begin(RakNetWrapper& net, const std::string& nickname, cons
     pImpl_->nickname = normalized;
     pImpl_->password = password;
     pImpl_->identityTicket.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->info = NeonJoinInfo{};
     pImpl_->info.joinProfile = SelectJoinProfile(profile);
     pImpl_->SetState(JoinState::WaitingRakNet, "waiting for RakNet connect");
     return true;
+}
+
+void NeonJoinClient::SetGenesisDisplayNick(const std::string& displayNick) {
+    pImpl_->genesisDisplayNick = displayNick;
 }
 
 void NeonJoinClient::SetIdentityCallback(IdentityCallback callback) {
@@ -1260,6 +1270,7 @@ bool NeonJoinClient::CancelIdentityRequest(uint64_t requestId) {
     if (!requestId || pImpl_->state != JoinState::WaitingIdentity || pImpl_->identityRequestId != requestId) return false;
     pImpl_->identityRequestId = 0;
     pImpl_->identityTicket.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->state = JoinState::Idle;
     return true;
 }
@@ -1589,6 +1600,7 @@ void NeonJoinClient::Reset() {
     pImpl_->nickname.clear();
     pImpl_->password.clear();
     pImpl_->identityTicket.clear();
+    pImpl_->genesisDisplayNick.clear();
     pImpl_->identityRequestId = 0;
     pImpl_->callback = {};
     pImpl_->identityCallback = {};
