@@ -41,7 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private enum class Tab(val tag: String) { SERVERS("tab_servers"), FILES("tab_files"), SETTINGS("tab_settings") }
     private var selectedTab = Tab.SERVERS
-    internal val launcherWallpaper get() = binding.wallpaper.drawable
+    internal val launcherWallpaper: android.graphics.drawable.Drawable? get() = null
     internal val isTransferringGameFiles get() = gameFilesModel.isTransferring
     private val gameFilesModel by lazy { ViewModelProvider(this)[GameFilesModel::class.java] }
 
