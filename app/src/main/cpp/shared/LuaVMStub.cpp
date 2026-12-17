@@ -3982,7 +3982,7 @@ std::string LuaVMStub::pumpDx(bool renderFrame) {
     // activity opens the soft keyboard. EngineHostActivity reads that line.
     std::string out = GuiCursorShown() ? "C\n" + g_dx.frame : g_dx.frame;
     const bool wantKeys = !g_imeDismissed
-            && (GuiFocusedEdit() != 0 || BrowserHasInputFocus() || (GuiCursorShown() && GuiKeyCapture()));
+            && (GuiFocusedEdit() != 0 || BrowserHasInputFocus());
     if (wantKeys) {
         const char* keyboard = GuiFocusedMemo() ? "K multiline\n" : "K\n";
         if (out.compare(0, 2, "C\n") == 0) out.insert(2, keyboard);
