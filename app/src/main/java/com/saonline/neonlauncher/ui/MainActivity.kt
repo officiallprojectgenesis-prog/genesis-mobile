@@ -126,12 +126,6 @@ class MainActivity : AppCompatActivity() {
         title = BuildConfig.LAUNCHER_TITLE
         AppUpdater.checkForUpdates(this)
         applyWindowInsets()
-        lifecycleScope.launch {
-            val wallpaper = withContext(Dispatchers.IO) {
-                assets.open("MTA/cgui/images/loadscreens/loadsc4.jpg").use { BitmapFactory.decodeStream(it) }
-            }
-            binding.wallpaper.setImageBitmap(wallpaper)
-        }
         setupNavigation(state)
 
         binding.quit.setOnClickListener { finish() }
