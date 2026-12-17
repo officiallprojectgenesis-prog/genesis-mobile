@@ -3984,7 +3984,8 @@ std::string LuaVMStub::pumpDx(bool renderFrame) {
     const bool wantKeys = !g_imeDismissed
             && (GuiFocusedEdit() != 0 || BrowserHasInputFocus());
     if (wantKeys) {
-        const char* keyboard = GuiFocusedMemo() ? "K multiline\n" : "K\n";
+        const char* keyboard = GuiFocusedMemo() ? "K multiline\n"
+                             : (GuiFocusedEdit() == 0 && BrowserHasInputFocus() ? "K browser\n" : "K\n");
         if (out.compare(0, 2, "C\n") == 0) out.insert(2, keyboard);
         else out.insert(0, keyboard);
     }

@@ -110,6 +110,7 @@ public final class EngineHostActivity extends GTASA {
     private boolean scriptApplying;
     private boolean scriptKeyboardShown;
     private boolean scriptMultiline;
+    private boolean scriptBrowserMode;
     // Chat took the keyboard. Cleared the next time the scripts stop asking for it.
     private boolean scriptKeyboardSuppressed;
     private boolean finishingField;
@@ -296,6 +297,7 @@ public final class EngineHostActivity extends GTASA {
     private View settingsButtonView;
     private View chatButtonView;
     private Button voiceButtonView;
+    private View chatTapZone;
     private boolean hudRowHidden;
     private boolean mtaChatVisible = true;
     private native boolean nativeSetGameSetting(int index, int value);
@@ -636,6 +638,7 @@ public final class EngineHostActivity extends GTASA {
         }
         chatLog.setOnClickListener(v -> openChatInput());
         installRadarZone();
+        installChatTapZone();
         ImageButton settingsButton = new ImageButton(this);
         settingsButton.setImageResource(com.saonline.neonlauncher.R.drawable.ic_settings_hud);
         settingsButton.setImageTintList(ColorStateList.valueOf(Color.WHITE));
@@ -789,25 +792,37 @@ public final class EngineHostActivity extends GTASA {
         chatLog.setLayoutOptions(line, chatTouch, chatAnchor >= HudLayout.BOTTOM_LEFT);
 
         int anchor = buttonAnchor == HudLayout.FOLLOW_CHAT ? chatAnchor : buttonAnchor;
-        int settingsWidth = dp(40), chatButtonWidth = dp(88), keysWidth = dp(56);
+        int settingsWidth = dp(40);
+        boolean showChatBtn = chatButtonView != null && mtaChatVisible;
+        int chatButtonWidth = showChatBtn ? dp(88) : 0;
+        int keysWidth = dp(56);
         boolean showVoiceBtn = voiceButtonView != null && voiceEnabled;
         int voiceWidth = showVoiceBtn ? dp(56) : 0;
-        int rowWidth = settingsWidth + chatButtonWidth + keysWidth + 2 * gap + (showVoiceBtn ? voiceWidth + gap : 0);
+        int rowWidth = settingsWidth + keysWidth + gap
+                + (showChatBtn ? chatButtonWidth + gap : 0)
+                + (showVoiceBtn ? voiceWidth + gap : 0);
         int rowLeft = HudLayout.left(anchor, width, rowWidth, leftMargin, rightMargin);
         int rowTop = HudLayout.top(anchor, height, rowHeight, topMargin, bottomMargin);
         if (rowLeft < chatLeft + chatWidth && chatLeft < rowLeft + rowWidth)
             rowTop = HudLayout.besideChat(rowTop, rowHeight, chatTop, chatHeight, anchor, height,
                     topMargin, bottomMargin, gap);
 
-        int chatButtonLeft = rowLeft + settingsWidth + gap;
-        int voiceLeft = chatButtonLeft + chatButtonWidth + gap;
-        int keysLeft = showVoiceBtn ? (voiceLeft + voiceWidth + gap) : voiceLeft;
+        int nextLeft = rowLeft + settingsWidth + gap;
         positionHudView(settingsButtonView, rowLeft, rowTop, settingsWidth, rowHeight);
-        positionHudView(chatButtonView, chatButtonLeft, rowTop, chatButtonWidth, rowHeight);
+        if (chatButtonView != null) {
+            positionHudView(chatButtonView, nextLeft, rowTop, Math.max(dp(88), chatButtonWidth), rowHeight);
+            chatButtonView.setVisibility(showChatBtn && !hudRowHidden ? View.VISIBLE : View.GONE);
+            if (showChatBtn) nextLeft += chatButtonWidth + gap;
+        }
+        int voiceLeft = nextLeft;
+        int keysLeft = showVoiceBtn ? (voiceLeft + voiceWidth + gap) : voiceLeft;
         if (voiceButtonView != null) {
             positionHudView(voiceButtonView, voiceLeft, rowTop, Math.max(dp(56), voiceWidth), rowHeight);
         }
         positionHudView(keysOpenButton, keysLeft, rowTop, keysWidth, rowHeight);
+        if (chatTapZone != null) {
+            positionHudView(chatTapZone, dp(8), dp(8), dp(280), dp(120));
+        }
         int listWidth = Math.min(availWidth, dp(480));
         int listLeft = keysLeft;
         int listTop = rowTop;
@@ -948,7 +963,8 @@ public final class EngineHostActivity extends GTASA {
         hudRowHidden = hidden;
         int visibility = hidden ? View.GONE : View.VISIBLE;
         if (settingsButtonView != null) settingsButtonView.setVisibility(visibility);
-        if (chatButtonView != null) chatButtonView.setVisibility(visibility);
+        if (chatButtonView != null) chatButtonView.setVisibility(!hidden && mtaChatVisible ? View.VISIBLE : View.GONE);
+        if (chatTapZone != null) chatTapZone.setVisibility(!hidden && !mtaChatVisible ? View.VISIBLE : View.GONE);
         if (voiceButtonView != null) {
             if (hidden && voiceButtonHeld) {
                 voiceButtonHeld = false;
@@ -1090,7 +1106,7 @@ public final class EngineHostActivity extends GTASA {
             if (scriptInput != null && scriptInput.getText() != null) {
                 deliverScriptText(scriptInput.getText().toString());
             }
-            nativeScriptInput("", 0, "tab");
+            nativeScriptInput("", 0, scriptBrowserMode ? "enter" : "tab");
             scriptKeyboardSuppressed = true;
             scriptKeyboardShown = false;
             hideScriptKeyboard();
@@ -1186,28 +1202,31 @@ public final class EngineHostActivity extends GTASA {
     private void syncScriptKeyboard(String frame) {
         boolean want = false;
         boolean multiline = false;
+        boolean browser = false;
         if (frame != null) {
             for (String line : frame.split("\n", -1)) {
-                if ("K".equals(line) || "K multiline".equals(line)) {
+                if ("K".equals(line) || "K multiline".equals(line) || "K browser".equals(line)) {
                     want = true;
                     multiline = "K multiline".equals(line);
+                    browser = "K browser".equals(line);
                     break;
                 }
             }
         }
         if (!want) scriptKeyboardSuppressed = false;
         boolean show = want && !scriptKeyboardSuppressed;
-        boolean changedMode = show && scriptMultiline != multiline;
+        boolean changedMode = show && (scriptMultiline != multiline || scriptBrowserMode != browser);
         if (changedMode && scriptInput != null) {
             scriptApplying = true;
             scriptMultiline = multiline;
+            scriptBrowserMode = browser;
             scriptInput.setText("");
             scriptCommitted = "";
             scriptInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
             scriptInput.setSingleLine(!multiline);
             scriptInput.setImeOptions(COMPACT_IME | (multiline ? EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION
-                    : EditorInfo.IME_ACTION_NEXT));
+                    : (browser ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_ACTION_NEXT)));
             scriptApplying = false;
             InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (keyboard != null) keyboard.restartInput(scriptInput);
@@ -1741,6 +1760,15 @@ public final class EngineHostActivity extends GTASA {
             if (kind == 10) {
                 mtaChatVisible = !"0".equals(text);
                 if (chatLog != null) chatLog.setChatVisible(mtaChatVisible);
+                runOnUiThread(() -> {
+                    if (chatButtonView != null) {
+                        chatButtonView.setVisibility(mtaChatVisible && !hudRowHidden ? View.VISIBLE : View.GONE);
+                    }
+                    if (chatTapZone != null) {
+                        chatTapZone.setVisibility(!mtaChatVisible && !hudRowHidden ? View.VISIBLE : View.GONE);
+                    }
+                    layoutHud();
+                });
                 return;
             }
             if (kind == 17) {
@@ -2156,6 +2184,42 @@ public final class EngineHostActivity extends GTASA {
         zone.setElevation(dp(RADAR_ELEVATION_DP));
         addContentView(zone, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START));
         radarZone = zone;
+    }
+
+    private void installChatTapZone() {
+        View zone = new View(this);
+        zone.setVisibility(View.GONE);
+        zone.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private long downAt;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (mtaChatVisible || hudRowHidden || visible(mtaPause) || visible(settingsView) || isPlayerMapShowing()) {
+                    return false;
+                }
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getX();
+                    downY = event.getY();
+                    downAt = event.getEventTime();
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP) {
+                    float slop = dp(10);
+                    boolean quick = event.getEventTime() - downAt < 260;
+                    boolean still = Math.hypot(event.getX() - downX, event.getY() - downY) <= slop;
+                    if (quick && still) {
+                        nativeKeyEvent("t", true);
+                        v.postDelayed(() -> nativeKeyEvent("t", false), 80);
+                    }
+                    return true;
+                }
+                return action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL;
+            }
+        });
+        addContentView(zone, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START));
+        chatTapZone = zone;
     }
 
     /** "x|y|w|h" in logical guiGetScreenSize() coordinates, or empty to remove the zone. */
