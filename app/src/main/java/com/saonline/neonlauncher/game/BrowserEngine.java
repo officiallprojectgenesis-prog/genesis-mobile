@@ -64,7 +64,7 @@ final class BrowserEngine {
             + "return ty!=='button'&&ty!=='submit'&&ty!=='reset'&&ty!=='checkbox'&&ty!=='radio'&&ty!=='range'&&ty!=='color'&&ty!=='file';}"
             + "return !!el.isContentEditable;}"
             + "document.addEventListener('focusin',function(e){if(window.__mtaNativeBridge&&window.__mtaNativeBridge.onInputFocusChanged)window.__mtaNativeBridge.onInputFocusChanged(isEd(e.target));},true);"
-            + "document.addEventListener('focusout',function(){setTimeout(function(){if(window.__mtaNativeBridge&&window.__mtaNativeBridge.onInputFocusChanged)window.__mtaNativeBridge.onInputFocusChanged(isEd(document.activeElement));},0);},true);"
+            + "document.addEventListener('focusout',function(){setTimeout(function(){if(window.__mtaNativeBridge&&window.__mtaNativeBridge.onInputFocusChanged)window.__mtaNativeBridge.onInputFocusChanged(isEd(document.activeElement));},150);},true);"
             + "})();";
 
     interface Callbacks {
