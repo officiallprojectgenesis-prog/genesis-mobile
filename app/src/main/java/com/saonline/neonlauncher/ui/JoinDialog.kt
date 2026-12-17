@@ -58,7 +58,7 @@ object JoinDialog {
             val error = when (NicknameRules.check(nick)) {
                 NicknameRules.Result.OK -> null
                 NicknameRules.Result.EMPTY -> R.string.nickname_empty
-                NicknameRules.Result.INVALID -> R.string.nickname_invalid
+                NicknameRules.Result.INVALID_FORMAT, NicknameRules.Result.TOO_LONG -> R.string.nickname_invalid
                 NicknameRules.Result.RESERVED -> R.string.nickname_reserved
             }
             if (error != null) {
