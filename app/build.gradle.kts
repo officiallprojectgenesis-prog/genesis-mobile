@@ -25,7 +25,7 @@ val uiDisconnectUrl = envProperties.getProperty("UI_DISCONNECT_URL", "")
 val defaultPlayerNick = envProperties.getProperty("DEFAULT_PLAYER_NICK", "GenesisPlayer")
 val gameAssetsDir = envProperties.getProperty("GAME_ASSETS_DIR", "./game_assets")
 val deviceAssetsPath = envProperties.getProperty("DEVICE_ASSETS_PATH", "/sdcard/Android/data/com.saonline.neonlauncher/files/game_assets")
-val cdnRootUrl = envProperties.getProperty("CDN_ROOT_URL", "")
+val cdnRootUrl = envProperties.getProperty("CDN_ROOT_URL", "https://huggingface.co/datasets/WorldRPG/worldrpg-game-files/resolve")
 
 android {
     namespace = "com.saonline.neonlauncher"

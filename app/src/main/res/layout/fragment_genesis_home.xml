@@ -16,111 +16,122 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#8807090D" />
+        android:background="#8C07090D" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true">
 
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:paddingHorizontal="20dp"
-            android:paddingVertical="24dp">
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="14dp">
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
                 android:background="@drawable/genesis_card_bg"
                 android:gravity="center_horizontal"
-                android:maxWidth="420dp"
                 android:orientation="vertical"
-                android:padding="24dp">
+                android:paddingHorizontal="22dp"
+                android:paddingVertical="18dp"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintWidth_max="370dp"
+                app:layout_constraintWidth_percent="0.90">
+
+                <ImageView
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:contentDescription="@null"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/genesis_logo" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
                     android:fontFamily="@font/sa_bank_gothic"
                     android:letterSpacing="0.08"
                     android:text="PROJECT : GENESIS"
                     android:textColor="@color/browser_paper"
-                    android:textSize="22sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="2dp"
                     android:text="Georgian Roleplay · Mobile"
                     android:textColor="@color/browser_muted"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <LinearLayout
                     android:id="@+id/statusPill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
+                    android:layout_marginTop="10dp"
                     android:background="@drawable/genesis_pill_bg"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="7dp">
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="5dp">
 
                     <View
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
                         android:background="@drawable/genesis_dot_mint" />
 
                     <TextView
                         android:id="@+id/tvServerStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="7dp"
                         android:text="სერვერი მზადაა"
                         android:textColor="@color/genesis_mint"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
-                    android:text="სახელი და გვარი (Saxeli.Gvari)"
+                    android:layout_marginTop="14dp"
+                    android:text="სახელი და გვარი (მაგ: სა.ბა)"
                     android:textColor="@color/browser_muted"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <EditText
                     android:id="@+id/editNickname"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="6dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="5dp"
                     android:background="@drawable/genesis_input_bg"
                     android:gravity="center"
-                    android:hint="მაგ: Saba.Beri"
+                    android:hint="მაგ: სა.ბა"
                     android:imeOptions="actionDone"
                     android:inputType="textPersonName|textNoSuggestions"
-                    android:maxLength="22"
-                    android:paddingHorizontal="14dp"
+                    android:maxLength="32"
+                    android:paddingHorizontal="12dp"
                     android:singleLine="true"
                     android:textColor="@color/browser_paper"
                     android:textColorHint="#6B7280"
-                    android:textSize="15sp" />
+                    android:textSize="14sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPlay"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="16dp"
-                    android:letterSpacing="0.04"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="12dp"
+                    android:letterSpacing="0.03"
                     android:text="თამაშის გაშვება"
                     android:textAllCaps="false"
                     android:textColor="@color/md_on_primary"
-                    android:textSize="15sp"
+                    android:textSize="14sp"
                     android:textStyle="bold"
                     app:backgroundTint="@color/genesis_mint"
                     app:cornerRadius="12dp" />
@@ -129,12 +140,12 @@
                     android:id="@+id/tvAssetsStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="9dp"
                     android:gravity="center"
                     android:textColor="@color/browser_muted"
                     android:textSize="11sp" />
 
             </LinearLayout>
-        </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
 </FrameLayout>

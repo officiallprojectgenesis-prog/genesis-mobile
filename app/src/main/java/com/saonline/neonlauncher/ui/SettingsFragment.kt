@@ -33,7 +33,6 @@ class SettingsFragment : Fragment() {
     private lateinit var prefsManager: PreferencesManager
     private lateinit var nativeAssetBridge: NativeAssetBridge
     private var syncingAssets = false
-    private var identityUi: NeonIdentityUi? = null
     private var savedInterfaceScale = InterfaceScale.DEFAULT_PERCENT
 
     private val engineTest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -58,27 +57,6 @@ class SettingsFragment : Fragment() {
 
         prefsManager = PreferencesManager(requireContext())
         nativeAssetBridge = NativeAssetBridge(requireContext())
-        identityUi = NeonIdentityUi(requireActivity())
-        binding.btnNeonAccount.setOnClickListener {
-            val identity = identityUi ?: return@setOnClickListener
-            if (identity.isSignedIn()) {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.neon_account_sign_out)
-                    .setMessage(R.string.neon_account_sign_out_confirm)
-                    .setPositiveButton(R.string.neon_account_sign_out) { _, _ ->
-                        identity.signOut({ updateIdentity() }, { message ->
-                            context?.let { Toast.makeText(it, message, Toast.LENGTH_LONG).show() }
-                        })
-                    }
-                    .setNegativeButton(R.string.cancel, null).show()
-            } else {
-                identity.signIn({ updateIdentity() }, { message ->
-                    context?.let { Toast.makeText(it, message, Toast.LENGTH_LONG).show() }
-                    updateIdentity()
-                })
-            }
-        }
-        updateIdentity()
 
         loadCurrentSettings()
         binding.switchEngineDebug.isChecked = EngineDiagnostics.isEnabled(requireContext())
@@ -282,7 +260,6 @@ class SettingsFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         updateEngineTestButton()
-        updateIdentity()
         _binding?.let {
             setupLanguagePicker()
             val current = InterfaceScaleSettings.read(requireContext())
@@ -316,16 +293,7 @@ class SettingsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        identityUi?.close()
-        identityUi = null
         super.onDestroyView()
         _binding = null
-    }
-
-    private fun updateIdentity() {
-        val b = _binding ?: return
-        val connected = identityUi?.isSignedIn() == true
-        b.neonAccountStatus.setText(if (connected) R.string.neon_account_connected else R.string.neon_account_disconnected)
-        b.btnNeonAccount.setText(if (connected) R.string.neon_account_sign_out else R.string.neon_account_sign_in)
     }
 }
