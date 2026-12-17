@@ -1,14 +1,14 @@
 <resources>
-    <!-- Server browser palette from the desktop shell in san-andreas-online PR 132. -->
-    <color name="browser_online_dot">#22C55E</color>
-    <color name="browser_amber">#FFBB4E</color>
-    <color name="browser_canvas">#07090B</color>
-    <color name="browser_card">#0C0C0C</color>
-    <color name="browser_selected">#161412</color>
-    <color name="browser_glass">#C70F0E0D</color>
-    <color name="browser_line">#25FFFFFF</color>
+    <!-- Project Genesis Obsidian + Muted Mint palette -->
+    <color name="browser_online_dot">#93C5B3</color>
+    <color name="browser_amber">#93C5B3</color>
+    <color name="browser_canvas">#07090D</color>
+    <color name="browser_card">#0D1017</color>
+    <color name="browser_selected">#161B26</color>
+    <color name="browser_glass">#CC0D1017</color>
+    <color name="browser_line">#26FFFFFF</color>
     <color name="browser_paper">#F6F4ED</color>
-    <color name="browser_muted">#B7B6B2</color>
+    <color name="browser_muted">#9CA3AF</color>
 
     <style name="BrowserText" parent="">
         <item name="android:fontFamily">@font/sa_bank_gothic</item>

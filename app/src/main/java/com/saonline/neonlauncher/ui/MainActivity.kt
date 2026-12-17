@@ -70,11 +70,6 @@ class MainActivity : AppCompatActivity() {
         title = BuildConfig.LAUNCHER_TITLE
         applyWindowInsets()
         setupNavigation(state)
-        binding.quickConnect.setOnClickListener {
-            showSettings(false)
-            val browser = supportFragmentManager.findFragmentByTag("tab_servers") as ServerBrowserFragment
-            browser.openAddressDialog(quick = true)
-        }
         binding.quit.setOnClickListener { finish() }
     }
 
@@ -102,7 +97,7 @@ class MainActivity : AppCompatActivity() {
         val fm = supportFragmentManager
         if (fm.findFragmentByTag("tab_servers") == null) {
             fm.beginTransaction()
-                .add(R.id.fragmentContainer, ServerBrowserFragment(), "tab_servers")
+                .add(R.id.fragmentContainer, GenesisHomeFragment(), "tab_servers")
                 .add(R.id.fragmentContainer, SettingsFragment(), "tab_settings")
                 .commitNow()
         }
@@ -126,6 +121,15 @@ class MainActivity : AppCompatActivity() {
             .commitNow()
     }
 
+    fun launchLockedServer() {
+        val lockedServer = ServerInfo(
+            name = BuildConfig.DEFAULT_SERVER_NAME,
+            ip = BuildConfig.DEFAULT_SERVER_IP,
+            port = BuildConfig.DEFAULT_SERVER_PORT
+        )
+        launchGame(lockedServer)
+    }
+
     /**
      * Opens the real GTA activity. That host draws the world and the MobileSA
      * touch controls. The blank GameActivity surface only pumped the network.
@@ -133,6 +137,9 @@ class MainActivity : AppCompatActivity() {
     fun launchGame(server: ServerInfo) {
         if (checkingGameAssets) return
         checkingGameAssets = true
+        val lockedIp = BuildConfig.DEFAULT_SERVER_IP
+        val lockedPort = BuildConfig.DEFAULT_SERVER_PORT
+        val lockedName = BuildConfig.DEFAULT_SERVER_NAME
         lifecycleScope.launch {
             try {
                 val ready = withContext(Dispatchers.IO) {
@@ -144,12 +151,12 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
                 game.launch(Intent(this@MainActivity, EngineHostActivity::class.java).apply {
-                    putExtra(GameActivity.EXTRA_SERVER_IP, server.ip)
-                    putExtra(GameActivity.EXTRA_SERVER_PORT, server.port)
-                    putExtra(GameActivity.EXTRA_SERVER_NAME, server.name)
-                    putExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, JoinProtocolSettings.read(this@MainActivity, server.ip, server.port))
+                    putExtra(GameActivity.EXTRA_SERVER_IP, lockedIp)
+                    putExtra(GameActivity.EXTRA_SERVER_PORT, lockedPort)
+                    putExtra(GameActivity.EXTRA_SERVER_NAME, lockedName)
+                    putExtra(JoinProtocolSettings.EXTRA_JOIN_PROFILE, JoinProtocolSettings.read(this@MainActivity, lockedIp, lockedPort))
                 })
-                PreferencesManager(this@MainActivity).rememberServer(server.getKey())
+                PreferencesManager(this@MainActivity).rememberServer("$lockedIp:$lockedPort")
             } finally {
                 checkingGameAssets = false
             }

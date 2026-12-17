@@ -1,39 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Material 3 dark scheme built from a green seed (#2E7D32) with an amber accent. -->
-    <color name="md_primary">#7DDC7A</color>
-    <color name="md_on_primary">#00390A</color>
-    <color name="md_primary_container">#005313</color>
-    <color name="md_on_primary_container">#98F994</color>
-    <color name="md_secondary">#FFB870</color>
-    <color name="md_on_secondary">#4A2800</color>
-    <color name="md_secondary_container">#6A3C00</color>
-    <color name="md_on_secondary_container">#FFDCBE</color>
-    <color name="md_tertiary">#A0CFD4</color>
-    <color name="md_on_tertiary">#00363B</color>
-    <color name="md_tertiary_container">#1F4D52</color>
-    <color name="md_on_tertiary_container">#BCEBF0</color>
-    <color name="md_error">#FFB4AB</color>
-    <color name="md_on_error">#690005</color>
-    <color name="md_background">#101410</color>
-    <color name="md_on_background">#E0E4DB</color>
-    <color name="md_surface">#101410</color>
-    <color name="md_on_surface">#E0E4DB</color>
-    <color name="md_surface_variant">#424940</color>
-    <color name="md_on_surface_variant">#C2C9BD</color>
-    <color name="md_outline">#8C9388</color>
-    <color name="md_outline_variant">#424940</color>
-    <color name="md_surface_container_lowest">#0B0F0B</color>
-    <color name="md_surface_container_low">#181D17</color>
-    <color name="md_surface_container">#1C211B</color>
-    <color name="md_surface_container_high">#272B25</color>
-    <color name="md_surface_container_highest">#313630</color>
+    <!-- Project Genesis Obsidian + Muted Mint (#93C5B3) theme -->
+    <color name="md_primary">#93C5B3</color>
+    <color name="md_on_primary">#07090D</color>
+    <color name="md_primary_container">#1E332C</color>
+    <color name="md_on_primary_container">#C6E7DB</color>
+    <color name="md_secondary">#93C5B3</color>
+    <color name="md_on_secondary">#07090D</color>
+    <color name="md_secondary_container">#1A2622</color>
+    <color name="md_on_secondary_container">#D7EFE6</color>
+    <color name="md_tertiary">#8FA8B8</color>
+    <color name="md_on_tertiary">#07090D</color>
+    <color name="md_tertiary_container">#1B2730</color>
+    <color name="md_on_tertiary_container">#CFE0EB</color>
+    <color name="md_error">#F87171</color>
+    <color name="md_on_error">#2B0707</color>
+    <color name="md_background">#07090D</color>
+    <color name="md_on_background">#F6F4ED</color>
+    <color name="md_surface">#0D1017</color>
+    <color name="md_on_surface">#F6F4ED</color>
+    <color name="md_surface_variant">#1A1F29</color>
+    <color name="md_on_surface_variant">#9CA3AF</color>
+    <color name="md_outline">#2A3140</color>
+    <color name="md_outline_variant">#1F2532</color>
+    <color name="md_surface_container_lowest">#05070A</color>
+    <color name="md_surface_container_low">#0B0E14</color>
+    <color name="md_surface_container">#0F131B</color>
+    <color name="md_surface_container_high">#161B26</color>
+    <color name="md_surface_container_highest">#1E2533</color>
 
     <!-- Ping quality dots -->
-    <color name="ping_good">#7DDC7A</color>
-    <color name="ping_fair">#FFB870</color>
-    <color name="ping_bad">#FFB4AB</color>
+    <color name="ping_good">#93C5B3</color>
+    <color name="ping_fair">#FBBF24</color>
+    <color name="ping_bad">#F87171</color>
 
-    <!-- Kept for existing references (swipe refresh, older code). -->
-    <color name="colorPrimaryVariant">#7DDC7A</color>
+    <color name="genesis_mint">#93C5B3</color>
+    <color name="genesis_card">#CC0D1017</color>
+    <color name="genesis_border">#26FFFFFF</color>
+    <color name="genesis_input_bg">#9907090D</color>
+
+    <!-- Kept for existing references -->
+    <color name="colorPrimaryVariant">#93C5B3</color>
 </resources>

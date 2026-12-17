@@ -27,27 +27,23 @@
             android:layout_width="wrap_content"
             android:layout_height="48dp"
             android:orientation="horizontal"
-            android:gravity="end|center_vertical"
+            android:gravity="center"
             android:paddingHorizontal="12dp">
-            <TextView
-                android:id="@+id/quickConnect"
-                style="@style/BrowserText.Tab"
-                android:text="@string/browser_quick" />
 
             <TextView
                 android:id="@+id/nav_servers"
                 style="@style/BrowserText.Tab"
-                android:text="@string/browser_browse" />
+                android:text="მთავარი" />
 
             <TextView
                 android:id="@+id/nav_settings"
                 style="@style/BrowserText.Tab"
-                android:text="@string/settings" />
+                android:text="პარამეტრები" />
 
             <TextView
                 android:id="@+id/quit"
                 style="@style/BrowserText.Tab"
-                android:text="@string/browser_quit" />
+                android:text="გასვლა" />
         </LinearLayout>
     </HorizontalScrollView>
 </LinearLayout>

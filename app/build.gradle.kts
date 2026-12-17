@@ -12,16 +12,17 @@ val envFile = rootProject.file(".env")
 if (envFile.exists()) {
     FileInputStream(envFile).use { envProperties.load(it) }
 }
-val launcherTitle = envProperties.getProperty("LAUNCHER_TITLE", "MTA:SA Neon Android")
+val launcherTitle = envProperties.getProperty("LAUNCHER_TITLE", "Project Genesis")
 // Older .env files explicitly set the original default label.
-val launcherPlayButtonText = envProperties.getProperty("LAUNCHER_PLAY_BUTTON_TEXT", "").trim()
+val launcherPlayButtonText = envProperties.getProperty("LAUNCHER_PLAY_BUTTON_TEXT", "თამაშის გაშვება").trim()
     .takeUnless { it == "Play" }.orEmpty()
-val defaultServerName = envProperties.getProperty("DEFAULT_SERVER_NAME", "MTA Neon Server")
-val defaultServerIp = envProperties.getProperty("DEFAULT_SERVER_IP", "127.0.0.1")
-val defaultServerPort = envProperties.getProperty("DEFAULT_SERVER_PORT", "22003")
+val defaultServerName = envProperties.getProperty("DEFAULT_SERVER_NAME", "Project : Genesis")
+val defaultServerIp = envProperties.getProperty("DEFAULT_SERVER_IP", "projectgenesis.duckdns.org")
+val defaultServerPort = envProperties.getProperty("DEFAULT_SERVER_PORT", "30123")
+val defaultAsePort = envProperties.getProperty("DEFAULT_ASE_PORT", "30121")
 val defaultServerLogoUrl = envProperties.getProperty("DEFAULT_SERVER_LOGO_URL", "")
 val uiDisconnectUrl = envProperties.getProperty("UI_DISCONNECT_URL", "")
-val defaultPlayerNick = envProperties.getProperty("DEFAULT_PLAYER_NICK", "Player")
+val defaultPlayerNick = envProperties.getProperty("DEFAULT_PLAYER_NICK", "GenesisPlayer")
 val gameAssetsDir = envProperties.getProperty("GAME_ASSETS_DIR", "./game_assets")
 val deviceAssetsPath = envProperties.getProperty("DEVICE_ASSETS_PATH", "/sdcard/Android/data/com.saonline.neonlauncher/files/game_assets")
 val cdnRootUrl = envProperties.getProperty("CDN_ROOT_URL", "")
@@ -42,7 +43,7 @@ android {
 
         // Restrict packaged resources to active locales. No density filter: a
         // single density bucket made every other screen scale one bitmap set.
-        resourceConfigurations += listOf("en", "pt", "es", "de", "zh-rCN", "b+zh+Hans", "ru")
+        resourceConfigurations += listOf("en", "ka", "pt", "es", "de", "zh-rCN", "b+zh+Hans", "ru")
 
         ndk {
             // Somente arm64-v8a: o libGTASA.so do GTA SA Mobile 2.10 (War Drum) e'
@@ -70,6 +71,7 @@ android {
         buildConfigField("String", "DEFAULT_SERVER_IP", "\"${defaultServerIp}\"")
         buildConfigField("String", "DEFAULT_SERVER_LOGO_URL", "\"${defaultServerLogoUrl.replace("\"", "\\\"")}\"")
         buildConfigField("int", "DEFAULT_SERVER_PORT", defaultServerPort)
+        buildConfigField("int", "DEFAULT_ASE_PORT", defaultAsePort)
         buildConfigField("String", "UI_DISCONNECT_URL", "\"${uiDisconnectUrl}\"")
         buildConfigField("String", "DEFAULT_PLAYER_NICK", "\"${defaultPlayerNick.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GAME_ASSETS_DIR", "\"${gameAssetsDir.replace("\\", "\\\\")}\"")
