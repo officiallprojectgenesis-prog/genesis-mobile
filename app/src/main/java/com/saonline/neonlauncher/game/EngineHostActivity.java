@@ -295,6 +295,7 @@ public final class EngineHostActivity extends GTASA {
     // Cog and Chat buttons; hidden with the key list while a script shows the cursor (its own panel is up).
     private View settingsButtonView;
     private View chatButtonView;
+    private Button voiceButtonView;
     private boolean hudRowHidden;
     private native boolean nativeSetGameSetting(int index, int value);
     private native int[] nativeGetGameSetting(int index);
@@ -654,6 +655,27 @@ public final class EngineHostActivity extends GTASA {
         addContentView(chatButton, new FrameLayout.LayoutParams(dp(88), dp(40)));
         settingsButtonView = settingsButton;
         chatButtonView = chatButton;
+        Button voiceButton = new Button(this);
+        voiceButton.setText("Mic");
+        voiceButton.setAllCaps(false);
+        voiceButton.setTextColor(Color.WHITE);
+        voiceButton.setBackground(hudButtonBackground());
+        voiceButton.setVisibility(View.GONE);
+        voiceButton.setElevation(dp(HUD_ELEVATION_DP));
+        voiceButton.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                setVoiceButtonPressed(voiceButton, true);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                setVoiceButtonPressed(voiceButton, false);
+                return true;
+            }
+            return true;
+        });
+        addContentView(voiceButton, new FrameLayout.LayoutParams(dp(56), dp(40)));
+        voiceButtonView = voiceButton;
         installKeyList();
         GameSettingsView.applyHudSettings(this, settingsHost);
 
@@ -767,7 +789,9 @@ public final class EngineHostActivity extends GTASA {
 
         int anchor = buttonAnchor == HudLayout.FOLLOW_CHAT ? chatAnchor : buttonAnchor;
         int settingsWidth = dp(40), chatButtonWidth = dp(88), keysWidth = dp(56);
-        int rowWidth = settingsWidth + chatButtonWidth + keysWidth + 2 * gap;
+        boolean showVoiceBtn = voiceButtonView != null && voiceEnabled;
+        int voiceWidth = showVoiceBtn ? dp(56) : 0;
+        int rowWidth = settingsWidth + chatButtonWidth + keysWidth + 2 * gap + (showVoiceBtn ? voiceWidth + gap : 0);
         int rowLeft = HudLayout.left(anchor, width, rowWidth, leftMargin, rightMargin);
         int rowTop = HudLayout.top(anchor, height, rowHeight, topMargin, bottomMargin);
         if (rowLeft < chatLeft + chatWidth && chatLeft < rowLeft + rowWidth)
@@ -775,9 +799,13 @@ public final class EngineHostActivity extends GTASA {
                     topMargin, bottomMargin, gap);
 
         int chatButtonLeft = rowLeft + settingsWidth + gap;
-        int keysLeft = chatButtonLeft + chatButtonWidth + gap;
+        int voiceLeft = chatButtonLeft + chatButtonWidth + gap;
+        int keysLeft = showVoiceBtn ? (voiceLeft + voiceWidth + gap) : voiceLeft;
         positionHudView(settingsButtonView, rowLeft, rowTop, settingsWidth, rowHeight);
         positionHudView(chatButtonView, chatButtonLeft, rowTop, chatButtonWidth, rowHeight);
+        if (voiceButtonView != null) {
+            positionHudView(voiceButtonView, voiceLeft, rowTop, Math.max(dp(56), voiceWidth), rowHeight);
+        }
         positionHudView(keysOpenButton, keysLeft, rowTop, keysWidth, rowHeight);
         int listWidth = Math.min(availWidth, dp(480));
         int listLeft = keysLeft;
@@ -920,6 +948,15 @@ public final class EngineHostActivity extends GTASA {
         int visibility = hidden ? View.GONE : View.VISIBLE;
         if (settingsButtonView != null) settingsButtonView.setVisibility(visibility);
         if (chatButtonView != null) chatButtonView.setVisibility(visibility);
+        if (voiceButtonView != null) {
+            if (hidden && voiceButtonHeld) {
+                voiceButtonHeld = false;
+                setVoiceTransmitActive(false);
+                nativeKeyEvent("z", false);
+                voiceButtonView.setBackground(hudButtonBackground());
+            }
+            voiceButtonView.setVisibility(!hidden && voiceEnabled ? View.VISIBLE : View.GONE);
+        }
         closeKeyList();
     }
 
@@ -1182,7 +1219,17 @@ public final class EngineHostActivity extends GTASA {
     }
 
     private void openChatInput() {
-        if (chatInputBar == null || chatInput == null || !controlToggles.chatboxEnabled()) return;
+        if (!controlToggles.chatboxEnabled()) {
+            // Server custom chat (CEF or DX) called showChat(false) and expects 't'.
+            nativeKeyEvent("t", true);
+            if (chatButtonView != null) {
+                chatButtonView.postDelayed(() -> nativeKeyEvent("t", false), 80);
+            } else {
+                nativeKeyEvent("t", false);
+            }
+            return;
+        }
+        if (chatInputBar == null || chatInput == null) return;
         scriptKeyboardSuppressed = true;
         scriptKeyboardShown = false;
         hideScriptKeyboard();
@@ -1829,6 +1876,10 @@ public final class EngineHostActivity extends GTASA {
         }
         voiceAudioEngine.configure(enabled, sampleRate);
         runOnUiThread(() -> {
+            if (voiceButtonView != null) {
+                voiceButtonView.setVisibility(enabled && !hudRowHidden ? View.VISIBLE : View.GONE);
+                layoutHud();
+            }
             if (keysPanel != null && keysPanel.getVisibility() == View.VISIBLE) {
                 openKeyList();
             }
