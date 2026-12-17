@@ -12,6 +12,7 @@ void InstallBrowserLua(lua_State* L);
 // DX texture / element-tree integration (desktop CClientBrowser inherits CClientTexture).
 bool BrowserInfo(uint32_t id, std::string& bitmap, unsigned& width, unsigned& height);
 bool BrowserAlive(uint32_t id);
+uint32_t BrowserEventParent(uint32_t id);
 bool BrowserDestroy(uint32_t id);
 void BrowserDropResource(lua_State* L, const std::string& owner, uint16_t netId, uint32_t generation);
 void BrowserReset(lua_State* L);

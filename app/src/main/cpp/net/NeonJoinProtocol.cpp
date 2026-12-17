@@ -1585,7 +1585,9 @@ struct NeonJoinClient::Impl {
         // This join id is the local ped for the whole session. PacketHandler accepts a PLAYER_SPAWN only for it.
         if (info.localPlayerId != 0xFFFFFFFFu) {
             WorldRPG::ServerWorld::SetLocalPlayer(info.localPlayerId);
-            WorldRPG::ServerWorld::NotePlayerNick(info.localPlayerId, nickname);
+            WorldRPG::ServerWorld::NotePlayerNick(
+                info.localPlayerId,
+                !genesisDisplayNick.empty() ? genesisDisplayNick : nickname);
         }
 
         JOIN_LOGI("NeonJoin: SERVER_JOINEDGAME id=%u root=%u name=[%s] http=%u port=%u url=[%s]",

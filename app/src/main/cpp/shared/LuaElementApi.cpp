@@ -15,6 +15,7 @@
 #include "LuaApiExtra.h"
 #include "LuaVmSet.h"
 #include "LuaElementTree.h"
+#include "LuaBrowserApi.h"
 #include "LuaGuiApi.h"
 #include "LuaVMStub.h"
 #include "LuaCameraApi.h"
@@ -927,7 +928,7 @@ bool ClientDescendantOf(uint32_t id,uint32_t ancestor) {
     for(unsigned depth=0;id&&depth<64;++depth) {
         if(id==ancestor) return true;
         Node* node=Find(id);
-        const uint32_t parent=node?node->parent:(GuiIsElement(id)?GuiEventParent(id):0);
+        const uint32_t parent=node?node->parent:(GuiIsElement(id)?GuiEventParent(id):(BrowserAlive(id)?BrowserEventParent(id):0));
         id=parent?parent:(id!=g_root?g_root:0);
     }
     return false;
@@ -936,6 +937,7 @@ bool DestroyClientElement(uint32_t id) { return DestroyNode(id); }
 
 uint32_t ClientElementParent(uint32_t id) {
     if (GuiIsElement(id)) return GuiEventParent(id);
+    if (BrowserAlive(id)) return BrowserEventParent(id);
     Node* node = Find(id);
     return node ? node->parent : 0;
 }
@@ -1084,7 +1086,9 @@ void CollectEventChain(uint32_t base, std::vector<uint32_t>& out) {
         if (node) propagate = node->callPropagation;
         else if (const auto flag = g_callProp.find(current); flag != g_callProp.end()) propagate = flag->second;
         if (!propagate) return;
-        const uint32_t parent = node ? node->parent : (GuiIsElement(current) ? GuiEventParent(current) : 0);
+        const uint32_t parent = node ? node->parent
+                                     : (GuiIsElement(current) ? GuiEventParent(current)
+                                                              : (BrowserAlive(current) ? BrowserEventParent(current) : 0));
         if (parent) {
             current = parent;
             continue;

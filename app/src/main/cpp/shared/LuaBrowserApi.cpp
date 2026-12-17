@@ -7,6 +7,7 @@
 #include "LuaFileApi.h"
 #include "LuaGuiApi.h"
 #include "LuaVMStub.h"
+#include "ResourceLoader.h"
 
 extern "C" {
 #include "lua.h"
@@ -851,6 +852,18 @@ bool BrowserInfo(uint32_t id, std::string& bitmap, unsigned& width, unsigned& he
 bool BrowserAlive(uint32_t id) {
     std::lock_guard<std::mutex> lock(g_browserMu);
     return FindBrowserLocked(id) != nullptr;
+}
+
+uint32_t BrowserEventParent(uint32_t id) {
+    uint32_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_browserMu);
+        const BrowserState* b = FindBrowserLocked(id);
+        if (!b) return 0;
+        generation = b->ownerGeneration;
+    }
+    ResourceLoader::ResourceView view;
+    return generation != 0 && ResourceLoader::CopyResourceByGeneration(generation, view) ? view.root : 0;
 }
 
 bool BrowserDestroy(uint32_t id) {
