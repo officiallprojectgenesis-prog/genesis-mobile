@@ -86,24 +86,21 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
                 Toast.makeText(requireContext(), "შეიყვანეთ სახელი და გვარი", Toast.LENGTH_SHORT).show()
                 return
             }
-            NicknameRules.Result.INVALID, NicknameRules.Result.RESERVED -> {
-                Toast.makeText(requireContext(), "არასწორი სახელი (გამოიყენეთ მაგ: Saba.Beri)", Toast.LENGTH_SHORT).show()
+            NicknameRules.Result.TOO_LONG -> {
+                Toast.makeText(requireContext(), "სახელი ძალიან გრძელია (მაქს. 64 ბაიტი)", Toast.LENGTH_SHORT).show()
+                return
+            }
+            NicknameRules.Result.INVALID_FORMAT, NicknameRules.Result.RESERVED -> {
+                Toast.makeText(requireContext(), "ფორმატი უნდა იყოს: სახელი.გვარი (მაგ: სა.ბა ან Saba.Beri)", Toast.LENGTH_LONG).show()
                 return
             }
             NicknameRules.Result.OK -> Unit
         }
-        val asciiNick = NicknameRules.toAsciiTransportNick(rawNick)
-        if (asciiNick.length < 3) {
-            Toast.makeText(requireContext(), "სახელი უნდა შეიცავდეს მინიმუმ 3 სიმბოლოს", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val displayNick = rawNick.trim().replace(Regex("\\s+"), ".").replace("`", "")
-        if (displayNick.toByteArray(Charsets.UTF_8).size > 64) {
-            Toast.makeText(requireContext(), "სახელი ძალიან გრძელია (მაქს. 64 ბაიტი)", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val displayNick = NicknameRules.normalizeDisplay(rawNick)
+        val asciiNick = NicknameRules.toAsciiTransportNick(displayNick)
         prefs.username = asciiNick
         prefs.displayNick = displayNick
+        binding.editNickname.setText(displayNick)
         (activity as? MainActivity)?.launchLockedServer()
     }
 }
