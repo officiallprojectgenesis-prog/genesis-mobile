@@ -7609,12 +7609,15 @@ static void InstallPowerVrEtcTextureHook() {
         Elf64_Xword pltrel = 0;
         const Elf64_Sym* symtab = nullptr;
         const char* strtab = nullptr;
+        auto relocate = [&](Elf64_Addr p) -> uintptr_t {
+            return (p != 0 && p < info->dlpi_addr) ? (info->dlpi_addr + p) : p;
+        };
         for (const Elf64_Dyn* d = dyn; d->d_tag != DT_NULL; ++d) {
-            if (d->d_tag == DT_JMPREL) jmprel = reinterpret_cast<const Elf64_Rela*>(d->d_un.d_ptr);
+            if (d->d_tag == DT_JMPREL) jmprel = reinterpret_cast<const Elf64_Rela*>(relocate(d->d_un.d_ptr));
             else if (d->d_tag == DT_PLTRELSZ) pltrelsz = static_cast<size_t>(d->d_un.d_val);
             else if (d->d_tag == DT_PLTREL) pltrel = d->d_un.d_val;
-            else if (d->d_tag == DT_SYMTAB) symtab = reinterpret_cast<const Elf64_Sym*>(d->d_un.d_ptr);
-            else if (d->d_tag == DT_STRTAB) strtab = reinterpret_cast<const char*>(d->d_un.d_ptr);
+            else if (d->d_tag == DT_SYMTAB) symtab = reinterpret_cast<const Elf64_Sym*>(relocate(d->d_un.d_ptr));
+            else if (d->d_tag == DT_STRTAB) strtab = reinterpret_cast<const char*>(relocate(d->d_un.d_ptr));
         }
         if (!jmprel || pltrel != DT_RELA || !symtab || !strtab) return 0;
         const size_t count = pltrelsz / sizeof(Elf64_Rela);
