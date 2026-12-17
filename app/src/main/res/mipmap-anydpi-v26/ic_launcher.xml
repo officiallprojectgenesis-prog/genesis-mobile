@@ -4,6 +4,6 @@
     <foreground>
         <inset
             android:drawable="@drawable/genesis_logo"
-            android:inset="20%" />
+            android:inset="28%" />
     </foreground>
 </adaptive-icon>

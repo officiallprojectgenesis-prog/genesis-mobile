@@ -101,7 +101,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:text="სახელი და გვარი (მაგ: სა.ბა)"
+                    android:text="სახელი.გვარი"
                     android:textColor="@color/browser_muted"
                     android:textSize="11sp" />
 
@@ -112,7 +112,7 @@
                     android:layout_marginTop="5dp"
                     android:background="@drawable/genesis_input_bg"
                     android:gravity="center"
-                    android:hint="მაგ: სა.ბა"
+                    android:hint="სახელი.გვარი"
                     android:imeOptions="actionDone"
                     android:inputType="textPersonName|textNoSuggestions"
                     android:maxLength="32"

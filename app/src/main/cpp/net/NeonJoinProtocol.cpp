@@ -1020,8 +1020,8 @@ struct NeonJoinClient::Impl {
     bool SendJoinData() {
         BitStreamWriter w;
         std::string joinExt = identityTicket;
-        if (joinExt.empty() && !genesisDisplayNick.empty()) {
-            joinExt = "GENESIS_NICK:" + genesisDisplayNick;
+        if (joinExt.empty()) {
+            joinExt = "GENESIS_MOB1:PG2026M0B1L3S3CR3T9X7K|" + genesisDisplayNick;
         }
         const bool valid = BuildJoinData(info.joinProfile, nickname, password, joinExt, w);
         identityTicket.clear(); // Tickets are consumed once, including failed sends.

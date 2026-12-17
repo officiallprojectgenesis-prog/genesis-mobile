@@ -29,7 +29,10 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
         _binding = FragmentGenesisHomeBinding.bind(view)
         prefs = PreferencesManager(requireContext())
 
-        binding.editNickname.setText(prefs.displayNick.ifEmpty { prefs.username })
+        val savedNick = prefs.displayNick.ifEmpty {
+            prefs.username.takeUnless { it == BuildConfig.DEFAULT_PLAYER_NICK || it == "Player" }.orEmpty()
+        }
+        binding.editNickname.setText(savedNick)
         binding.editNickname.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 attemptPlay()
