@@ -297,6 +297,7 @@ public final class EngineHostActivity extends GTASA {
     private View chatButtonView;
     private Button voiceButtonView;
     private boolean hudRowHidden;
+    private boolean mtaChatVisible = true;
     private native boolean nativeSetGameSetting(int index, int value);
     private native int[] nativeGetGameSetting(int index);
     private native void nativeDropConnection();
@@ -1219,7 +1220,7 @@ public final class EngineHostActivity extends GTASA {
     }
 
     private void openChatInput() {
-        if (!controlToggles.chatboxEnabled()) {
+        if (!controlToggles.chatboxEnabled() || !mtaChatVisible) {
             // Server custom chat (CEF or DX) called showChat(false) and expects 't'.
             nativeKeyEvent("t", true);
             if (chatButtonView != null) {
@@ -1738,7 +1739,8 @@ public final class EngineHostActivity extends GTASA {
                 return;
             }
             if (kind == 10) {
-                if (chatLog != null) chatLog.setChatVisible(!"0".equals(text));
+                mtaChatVisible = !"0".equals(text);
+                if (chatLog != null) chatLog.setChatVisible(mtaChatVisible);
                 return;
             }
             if (kind == 17) {
@@ -2269,6 +2271,7 @@ public final class EngineHostActivity extends GTASA {
         }
 
         @Override public void setChatShown(boolean shown) {
+            mtaChatVisible = shown;
             if (chatLog != null) chatLog.setChatVisible(shown);
         }
 
