@@ -28,6 +28,11 @@ namespace WorldRPG::JniBridge { void PostGameLine(int kind, const char* text); }
 #include <cstring>
 #include <strings.h>
 #include <array>
+#if defined(__ANDROID__) && defined(__aarch64__)
+#include <elf.h>
+#include <link.h>
+#include <sstream>
+#endif
 #include <atomic>
 #include <mutex>
 #include <optional>
@@ -7531,6 +7536,113 @@ static void ProcessCarGenerators() {
     if (g_allowAmbientVehicles.load(std::memory_order_relaxed) && g_processCarGenerators) g_processCarGenerators();
 }
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+using GlGetStringFn = const unsigned char* (*)(unsigned int);
+static GlGetStringFn g_origGlGetString = nullptr;
+
+static bool ContainsCaseInsensitive(const char* haystack, const char* needle) {
+    if (!haystack || !needle) return false;
+    const size_t nlen = std::strlen(needle);
+    for (const char* p = haystack; *p; ++p) {
+        if (strncasecmp(p, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+static const unsigned char* GlGetStringHook(unsigned int name) {
+    if (!g_origGlGetString) return nullptr;
+    const unsigned char* res = g_origGlGetString(name);
+    // GL_EXTENSIONS == 0x1F03, GL_RENDERER == 0x1F01
+    if (name != 0x1F03u || !res) return res;
+    static std::mutex s_extMu;
+    static bool s_checked = false;
+    static bool s_override = false;
+    static std::string s_filteredExts;
+    std::lock_guard<std::mutex> lock(s_extMu);
+    if (!s_checked) {
+        s_checked = true;
+        const char* renderer = reinterpret_cast<const char*>(g_origGlGetString(0x1F01u));
+        const char* exts = reinterpret_cast<const char*>(res);
+        if (ContainsCaseInsensitive(renderer, "powervr") &&
+            std::strstr(exts, "GL_IMG_texture_compression_pvrtc") == nullptr) {
+            std::istringstream iss(exts);
+            std::string tok;
+            std::string out;
+            while (iss >> tok) {
+                if (tok == "GL_EXT_texture_compression_dxt1" ||
+                    tok == "GL_EXT_texture_compression_s3tc" ||
+                    tok == "GL_EXT_texture_compression_dxt3" ||
+                    tok == "GL_EXT_texture_compression_dxt5" ||
+                    tok == "GL_AMD_compressed_ATC_texture") {
+                    continue;
+                }
+                if (!out.empty()) out += ' ';
+                out += tok;
+            }
+            s_filteredExts = std::move(out);
+            s_override = true;
+            ENGINE_LOGI("PowerVR D-Series detected (%s): forcing ETC textures instead of DXT",
+                        renderer ? renderer : "unknown");
+        }
+    }
+    return s_override ? reinterpret_cast<const unsigned char*>(s_filteredExts.c_str()) : res;
+}
+
+static void InstallPowerVrEtcTextureHook() {
+    if (g_origGlGetString) return;
+    struct SearchCtx {
+        bool hooked = false;
+    } ctx;
+    dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
+        auto* c = static_cast<SearchCtx*>(data);
+        if (!info->dlpi_name || !std::strstr(info->dlpi_name, "libGTASA.so")) return 0;
+        const Elf64_Dyn* dyn = nullptr;
+        for (Elf64_Half i = 0; i < info->dlpi_phnum; ++i) {
+            if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+                dyn = reinterpret_cast<const Elf64_Dyn*>(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+                break;
+            }
+        }
+        if (!dyn) return 0;
+        const Elf64_Rela* jmprel = nullptr;
+        size_t pltrelsz = 0;
+        Elf64_Xword pltrel = 0;
+        const Elf64_Sym* symtab = nullptr;
+        const char* strtab = nullptr;
+        for (const Elf64_Dyn* d = dyn; d->d_tag != DT_NULL; ++d) {
+            if (d->d_tag == DT_JMPREL) jmprel = reinterpret_cast<const Elf64_Rela*>(d->d_un.d_ptr);
+            else if (d->d_tag == DT_PLTRELSZ) pltrelsz = static_cast<size_t>(d->d_un.d_val);
+            else if (d->d_tag == DT_PLTREL) pltrel = d->d_un.d_val;
+            else if (d->d_tag == DT_SYMTAB) symtab = reinterpret_cast<const Elf64_Sym*>(d->d_un.d_ptr);
+            else if (d->d_tag == DT_STRTAB) strtab = reinterpret_cast<const char*>(d->d_un.d_ptr);
+        }
+        if (!jmprel || pltrel != DT_RELA || !symtab || !strtab) return 0;
+        const size_t count = pltrelsz / sizeof(Elf64_Rela);
+        const long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0) return 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (ELF64_R_TYPE(jmprel[i].r_info) != R_AARCH64_JUMP_SLOT) continue;
+            const uint32_t symIdx = ELF64_R_SYM(jmprel[i].r_info);
+            const char* symName = strtab + symtab[symIdx].st_name;
+            if (std::strcmp(symName, "glGetString") != 0) continue;
+            auto** slot = reinterpret_cast<void**>(info->dlpi_addr + jmprel[i].r_offset);
+            auto* page = reinterpret_cast<void*>(
+                reinterpret_cast<uintptr_t>(slot) & ~(static_cast<uintptr_t>(pageSize) - 1));
+            if (mprotect(page, static_cast<size_t>(pageSize), PROT_READ | PROT_WRITE) != 0) break;
+            g_origGlGetString = reinterpret_cast<GlGetStringFn>(*slot);
+            __atomic_store_n(slot, reinterpret_cast<void*>(&GlGetStringHook), __ATOMIC_RELEASE);
+            mprotect(page, static_cast<size_t>(pageSize), PROT_READ);
+            c->hooked = true;
+            break;
+        }
+        return 1;
+    }, &ctx);
+    if (ctx.hooked) {
+        ENGINE_LOGI("Installed glGetString PLT hook on libGTASA.so for PowerVR ETC texture fallback");
+    }
+}
+#endif
+
 bool InstallServerSessionHook() {
     if (g_originalDoGameState) return true;
     void* handle = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
@@ -7647,6 +7759,9 @@ bool InstallServerSessionHook() {
         ENGINE_LOGE("DIAG engineReplaceAnimation: could not hook CAnimManager");
     }
     dlclose(handle);
+#if defined(__ANDROID__) && defined(__aarch64__)
+    InstallPowerVrEtcTextureHook();
+#endif
     ENGINE_LOGI("Server session dispatcher installed before GTA threads (DoGameState)");
     return true;
 }

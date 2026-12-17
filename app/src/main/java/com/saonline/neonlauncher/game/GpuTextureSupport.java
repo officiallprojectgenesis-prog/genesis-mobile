@@ -22,10 +22,13 @@ public final class GpuTextureSupport {
         Set<String> caps = new HashSet<>(Arrays.asList(extensions == null ? new String[0] : extensions.trim().split("\\s+")));
         // RQ_Command_rqInit 0x261240-0x2612c4 sets RQCaps[3..5].
         // TextureDatabaseRuntime::Load 0x2877ec-0x287818 maps these to 4/1/5.
+        // PowerVR D-Series (e.g. Pixel 10 Pro) lacks PVRTC and renders GTA SA's DXT alpha as solid black;
+        // force ETC so both asset sync and libGTASA.so use ETC1+alpha textures.
+        boolean isPowerVr = this.renderer.toLowerCase(Locale.ROOT).contains("powervr");
         if (caps.contains("GL_IMG_texture_compression_pvrtc")) format = "pvr";
-        else if (caps.contains("GL_EXT_texture_compression_dxt1")
+        else if (!isPowerVr && (caps.contains("GL_EXT_texture_compression_dxt1")
                 || caps.contains("GL_EXT_texture_compression_s3tc")
-                || caps.contains("GL_AMD_compressed_ATC_texture")) format = "dxt";
+                || caps.contains("GL_AMD_compressed_ATC_texture"))) format = "dxt";
         else format = "etc";
     }
 
