@@ -567,6 +567,7 @@ struct RemoteCar {
     void* body = nullptr;
     std::unique_ptr<std::byte[]> owned;
     int model = 0;
+    int spawnedModel = 0;
     float x = 0, y = 0, z = 0, heading = 0;
     float shownX = 0, shownY = 0, shownZ = 0, shownH = 0;
     bool shown = false;
@@ -2262,6 +2263,7 @@ static void DropCarLocked(uint32_t id, RemoteCar& car) {
     }
     g_vehicleBodyIds.erase(car.body);
     car.body = nullptr;
+    car.spawnedModel = 0;
 }
 
 // One request on the game thread. True when it is finished (applied, or nothing to do). False keeps it for the next tick.
@@ -2274,6 +2276,7 @@ static bool ApplyRemoteSeat(uint32_t pedId, const RemoteSeatRequest& req) {
         if (!req.seated) return !old || EjectLocalPedFrom(old);
         void* car = nullptr;
         int model = 0;
+    int spawnedModel = 0;
         {
             std::lock_guard lock(g_remoteMutex);
             auto it = g_remoteCars.find(req.vehicleId);
@@ -2298,6 +2301,7 @@ static bool ApplyRemoteSeat(uint32_t pedId, const RemoteSeatRequest& req) {
     void* body = nullptr;
     void* car = nullptr;
     int model = 0;
+    int spawnedModel = 0;
     {
         std::lock_guard<std::mutex> lock(g_remoteMutex);
         auto b = g_remoteBodies.find(pedId);
@@ -2899,6 +2903,7 @@ static void WatchLocalVehicle() {
     std::lock_guard<std::mutex> lock(g_remoteMutex);
     uint32_t current = kNoVehicle;
     int model = 0;
+    int spawnedModel = 0;
     if (vehicle) {
         for (const auto& [id, car] : g_remoteCars) {
             if (car.body == vehicle) {
@@ -5453,6 +5458,17 @@ static void ApplyRemotePeds() {
         if (!PlausiblePosition(car.x, car.y, car.z) || car.model < 400 || car.model > 611) continue;
         RemoteCar& record = *car.record;
         void* body = record.body;
+        if (body && record.spawnedModel != 0 && record.spawnedModel != car.model && body != localVehicle) {
+            if (EnsureWorldModel(car.model)) {
+                std::lock_guard lock(g_remoteMutex);
+                if (record.body == body && record.spawnedModel != car.model) {
+                    UnseatPedsInCarLocked(id);
+                    DropCarLocked(id, record);
+                    body = nullptr;
+                    if (bodies > 0) --bodies;
+                }
+            }
+        }
         if (!body) {
             if (bodies >= kMaxRemoteVehicleRecords || !EnsureWorldModel(car.model)) continue;
             if (api.createCarForScript) {
@@ -5472,6 +5488,7 @@ static void ApplyRemotePeds() {
             {
                 std::lock_guard lock(g_remoteMutex);
                 record.body = body;
+                record.spawnedModel = car.model;
                 g_vehicleBodyIds[body] = id;
                 record.spatialGeneration = generation;
                 record.shownX = car.x;
@@ -5611,6 +5628,7 @@ constexpr uint32_t kFirstScriptPed = 0x300001u;
 struct ScriptPedSlot {
     uint32_t id = 0;
     int model = 0;
+    int spawnedModel = 0;
     float x = 0, y = 0, z = 0, heading = 0;
     bool used = false;
     bool spawn = false;
