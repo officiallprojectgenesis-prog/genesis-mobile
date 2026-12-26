@@ -13,6 +13,7 @@
 // CModelInfo::SetModel and onClientElementModelChange are not run.
 
 #include "LuaApiExtra.h"
+#include "EngineAssets.h"
 #include "LuaVmSet.h"
 #include "LuaElementTree.h"
 #include "LuaBrowserApi.h"
@@ -1201,11 +1202,11 @@ int SetElementModel(lua_State* L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (ped && !StockPedModel(model)) {
+    if (ped && !StockPedModel(model) && !IsCustomPedModel(model)) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (vehicle && (model < 400 || model > 611)) {
+    if (vehicle && (model < 400 || model > 611) && !IsCustomVehicleModel(model)) {
         lua_pushboolean(L, 0);
         return 1;
     }

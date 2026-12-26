@@ -27,9 +27,13 @@ bool NativeRestoreCOL(std::uint16_t model);
 bool NativeLoadIFP(std::span<const std::uint8_t> ifpBytes, std::string* outEngineAlias = nullptr);
 bool NativeGetModelTextureNames(std::uint16_t model, std::vector<std::string>& outNames);
 void NativeReleaseModelAsset(std::uint64_t asset, void* dictionary);
-// engineRequestModel("object", parent): a new model id copied from the object
-// model parent, or -1. engineFreeModel: false while an entity still uses it.
+// engineRequestModel("object" / "vehicle" / "ped", parent): a new model id copied from the
+// parent model info, or -1. engineFreeModel: false while an entity still uses it.
 int NativeAllocateObjectModel(int parent);
+int NativeAllocateVehicleModel(int parent);
+int NativeAllocatePedModel(int parent);
+int NativeCustomModelParent(int id);
+int NativeCustomModelKind(int id);  // 1/5=object, 6=vehicle, 7=ped, 0=none
 bool NativeFreeModel(int id);
 // RPC 221/222: map a server logical model id onto a free native object slot.
 bool NativeBindServerModel(uint16_t logicalId, int parentId, uint8_t type, const std::string& name);

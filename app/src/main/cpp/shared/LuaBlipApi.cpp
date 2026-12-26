@@ -4,6 +4,7 @@
 #include "LuaBlipApi.h"
 
 #include "LuaApiExtra.h"
+#include "LuaFieldApi.h"
 #include "LuaVMStub.h"
 #include "ServerWorld.h"
 
@@ -12,8 +13,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace WorldRPG::Script {
 namespace {
@@ -27,10 +30,12 @@ struct Blip {
     int r = 255, g = 0, b = 0, a = 255;
     int ordering = 0;
     int distance = 16383;
+    bool server = false;
 };
 
 std::unordered_map<uint32_t, Blip> g_blips;
-bool g_diag = false;
+std::mutex g_publishedBlipsMu;
+std::vector<ClientBlipSnapshot> g_publishedBlips;
 
 int Fail(lua_State* L) {
     lua_pushboolean(L, 0);
@@ -117,6 +122,7 @@ Blip* Find(uint32_t id) {
         cached.ordering = server.ordering;
         cached.distance = server.visibleDistance;
         cached.attached = server.attached == 0xFFFFFFFFu ? 0 : server.attached;
+        cached.server = true;
         return &cached;
     }
     auto found = g_blips.find(id);
@@ -174,10 +180,7 @@ int CreateBlip(lua_State* L) {
     blip.ordering = ordering;
     blip.distance = distance;
     g_blips[id] = blip;
-    if (!g_diag) {
-        g_diag = true;
-        LUA_LOGE("DIAG createBlip: CClientRadarMarker is not drawn");
-    }
+    PublishClientBlipsFromVm(L);
     PushElement(L, id);
     return 1;
 }
@@ -214,10 +217,7 @@ int CreateBlipAttachedTo(lua_State* L) {
     blip.ordering = ordering;
     blip.distance = distance;
     g_blips[id] = blip;
-    if (!g_diag) {
-        g_diag = true;
-        LUA_LOGE("DIAG createBlip: CClientRadarMarker is not drawn");
-    }
+    PublishClientBlipsFromVm(L);
     PushElement(L, id);
     return 1;
 }
@@ -278,6 +278,7 @@ int SetBlipIcon(lua_State* L) {
     }
     blip->icon = icon;
     ServerWorld::UpdateBlip(blip->id, &blip->icon, nullptr, nullptr, nullptr, nullptr);
+    if (!blip->server) PublishClientBlipsFromVm(L);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -292,6 +293,7 @@ int SetBlipSize(lua_State* L) {
     }
     blip->size = ClampSize(L, size);
     ServerWorld::UpdateBlip(blip->id, nullptr, &blip->size, nullptr, nullptr, nullptr);
+    if (!blip->server) PublishClientBlipsFromVm(L);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -313,6 +315,7 @@ int SetBlipColor(lua_State* L) {
     const uint8_t rgba[4] = {
         static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), static_cast<uint8_t>(a)};
     ServerWorld::UpdateBlip(blip->id, nullptr, nullptr, rgba, nullptr, nullptr);
+    if (!blip->server) PublishClientBlipsFromVm(L);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -328,6 +331,7 @@ int SetBlipOrdering(lua_State* L) {
     blip->ordering = ordering;
     const int16_t ord = static_cast<int16_t>(ordering);
     ServerWorld::UpdateBlip(blip->id, nullptr, nullptr, nullptr, &ord, nullptr);
+    if (!blip->server) PublishClientBlipsFromVm(L);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -343,6 +347,7 @@ int SetBlipVisibleDistance(lua_State* L) {
     blip->distance = distance;
     const uint16_t dist = static_cast<uint16_t>(distance);
     ServerWorld::UpdateBlip(blip->id, nullptr, nullptr, nullptr, nullptr, &dist);
+    if (!blip->server) PublishClientBlipsFromVm(L);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -391,6 +396,8 @@ int SetElementPositionBlip(lua_State* L) {
     if (ServerWorld::CopyBlipFields(blip->id, probe)) {
         ServerWorld::NoteElementPosition(blip->id, x, y, z);
         ServerWorld::NoteAttachTo(blip->id, 0xFFFFFFFFu);
+    } else {
+        PublishClientBlipsFromVm(L);
     }
     lua_pushboolean(L, 1);
     return 1;
@@ -398,6 +405,10 @@ int SetElementPositionBlip(lua_State* L) {
 
 void Register(lua_State* L) {
     g_blips.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_publishedBlipsMu);
+        g_publishedBlips.clear();
+    }
     const struct { const char* name; lua_CFunction fn; } binds[] = {
         {"createBlip", CreateBlip},
         {"createBlipAttachedTo", CreateBlipAttachedTo},
@@ -426,7 +437,82 @@ void Register(lua_State* L) {
 
 }  // namespace
 
-void BlipRelease(uint32_t id) { g_blips.erase(id); }
+void BlipRelease(uint32_t id) {
+    const bool erased = g_blips.erase(id) > 0;
+    if (erased) {
+        std::lock_guard<std::mutex> lock(g_publishedBlipsMu);
+        std::erase_if(g_publishedBlips, [id](const ClientBlipSnapshot& b) { return b.id == id; });
+    }
+}
+
+void PublishClientBlipsFromVm(lua_State* L) {
+    std::vector<ClientBlipSnapshot> next;
+    next.reserve(g_blips.size());
+    for (auto it = g_blips.begin(); it != g_blips.end();) {
+        if (it->second.server) {
+            ++it;
+            continue;
+        }
+        if (!KnownClientElement(it->first)) {
+            it = g_blips.erase(it);
+            continue;
+        }
+        const Blip& b = it->second;
+        uint8_t interior = 0, elemAlpha = 255;
+        uint16_t dimension = 0;
+        bool collisions = true, frozen = false;
+        ClientElementWorldState(b.id, interior, dimension, collisions, frozen, elemAlpha);
+
+        float bx = b.x, by = b.y, bz = b.z;
+        if (b.attached != 0) {
+            if (!KnownClientElement(b.attached)) {
+                ++it;
+                continue;
+            }
+            dimension = ElementDimensionValue(b.attached);
+            if (L) {
+                const int top = lua_gettop(L);
+                lua_getglobal(L, "getElementPosition");
+                if (lua_isfunction(L, -1)) {
+                    PushElement(L, b.attached);
+                    if (lua_pcall(L, 1, 3, 0) == LUA_OK &&
+                        lua_isnumber(L, -3) && lua_isnumber(L, -2) && lua_isnumber(L, -1)) {
+                        bx = static_cast<float>(lua_tonumber(L, -3));
+                        by = static_cast<float>(lua_tonumber(L, -2));
+                        bz = static_cast<float>(lua_tonumber(L, -1));
+                    }
+                }
+                lua_settop(L, top);
+            }
+        }
+
+        ClientBlipSnapshot snap;
+        snap.id = b.id;
+        snap.attached = b.attached;
+        snap.x = bx;
+        snap.y = by;
+        snap.z = bz;
+        snap.icon = b.icon;
+        snap.size = b.size;
+        snap.r = b.r;
+        snap.g = b.g;
+        snap.b = b.b;
+        snap.a = (elemAlpha < 255) ? ((b.a * static_cast<int>(elemAlpha)) / 255) : b.a;
+        snap.ordering = b.ordering;
+        snap.visibleDistance = b.distance;
+        snap.dimension = dimension;
+        next.push_back(snap);
+        ++it;
+    }
+    std::lock_guard<std::mutex> lock(g_publishedBlipsMu);
+    g_publishedBlips.swap(next);
+}
+
+void CopyPublishedClientBlips(std::vector<ClientBlipSnapshot>& out) {
+    std::lock_guard<std::mutex> lock(g_publishedBlipsMu);
+    out = g_publishedBlips;
+}
+
 void InstallBlipLua(lua_State* L) { Register(L); }
 
 }  // namespace WorldRPG::Script

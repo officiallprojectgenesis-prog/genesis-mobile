@@ -1,5 +1,6 @@
 #include "PlayerPedPort.h"
 #include "GameEngine.h"
+#include "../shared/EngineAssets.h"
 #include "../shared/ControlToggles.h"
 #include "../shared/DebugFlags.h"
 #include "../shared/LuaVMStub.h"
@@ -178,6 +179,7 @@ bool EnsurePlayerPedGroupPatch() {
 int VisibleModel(int model) {
     // Model 0 is the shared CJ clump. Skin 7 is a complete body. RebuildPlayer
     // is never called, so the local player's clothes stay his.
+    if (model > 312 && WorldRPG::Script::IsCustomPedModel(static_cast<uint32_t>(model))) return model;
     if (model <= 0 || model > 312) return kVisibleStandInModel;
     return model;
 }

@@ -1,4 +1,5 @@
 #include "DesktopLuaString.h"
+#include "EngineAssets.h"
 #include "LuaApiExtra.h"
 #include "CorePackets.h"
 #include "LuaFieldApi.h"
@@ -433,7 +434,7 @@ bool ReadVehicleModel(lua_State* L, const char* function, int& model) {
         LogTypeError(L, function, "vehicle", 1);
         return false;
     }
-    model = ServerWorld::ModelOf(ElementIdOf(L, 1));
+    model = EffectiveVehicleModel(ServerWorld::ModelOf(ElementIdOf(L, 1)));
     return true;
 }
 
@@ -533,7 +534,7 @@ int GetVehicleMaxPassengers(lua_State* L) {
             LogFull("getVehicleMaxPassengers", "Bad usage", "invalid model ID");
             return Fail(L);
         }
-        model = runtime;
+        model = EffectiveVehicleModel(runtime);
     }
 
     // CClientVehicleManager::IsValidModel (CClientVehicleManager.cpp:442-453) asks CModelInfo::IsVehicle.
@@ -604,7 +605,7 @@ int GetVehicleType(lua_State* L) {
             LogFull("getVehicleType", "Bad usage", "invalid model ID");
             return Fail(L);
         }
-        model = runtime;
+        model = EffectiveVehicleModel(runtime);
     }
     NoteMissingParent("getVehicleType", model);
     lua_pushstring(L, VehicleTypeOf(model));

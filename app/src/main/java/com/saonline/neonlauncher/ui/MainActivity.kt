@@ -124,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         title = BuildConfig.LAUNCHER_TITLE
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
         AppUpdater.checkForUpdates(this)
         applyWindowInsets()
         setupNavigation(state)
@@ -142,8 +143,11 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { _, insets ->
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            // Keep the wallpaper edge-to-edge across cutouts; inset only interactive foreground containers.
-            binding.fragmentContainer.updatePadding(top = cutout.top)
+            binding.topHeader.updatePadding(
+                left = maxOf(cutout.left, (16 * resources.displayMetrics.density).toInt()),
+                right = maxOf(cutout.right, (16 * resources.displayMetrics.density).toInt()),
+                top = cutout.top
+            )
             binding.dock.updatePadding(
                 left = cutout.left,
                 right = cutout.right,
@@ -156,6 +160,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupNavigation(saved: Bundle?) {
         binding.navServers.setOnClickListener { showTab(Tab.SERVERS) }
+        binding.navFiles.setOnClickListener { showTab(Tab.FILES) }
         binding.navSettings.setOnClickListener { showTab(Tab.SETTINGS) }
         val restored = Tab.values().firstOrNull { it.tag == saved?.getString("launcher_tab") }
         showTab(restored ?: if (saved?.getBoolean("settings_open") == true) Tab.SETTINGS else Tab.SERVERS)
@@ -168,6 +173,7 @@ class MainActivity : AppCompatActivity() {
         }
         selectedTab = tab
         binding.navServers.isSelected = tab == Tab.SERVERS
+        binding.navFiles.isSelected = tab == Tab.FILES
         binding.navSettings.isSelected = tab == Tab.SETTINGS
         val fm = supportFragmentManager
         val transaction = fm.beginTransaction().setReorderingAllowed(true)
@@ -184,7 +190,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun openGameFilesForTransfer() {
         showTab(Tab.FILES)
-        (supportFragmentManager.findFragmentByTag(Tab.FILES.tag) as GameFilesFragment).requestTransfer()
+        (supportFragmentManager.findFragmentByTag(Tab.FILES.tag) as? GameFilesFragment)?.requestTransfer()
     }
 
     fun launchLockedServer() {

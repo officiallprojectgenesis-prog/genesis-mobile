@@ -40,6 +40,7 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
             } else false
         }
         binding.btnPlay.setOnClickListener { attemptPlay() }
+        binding.statusPill.setOnClickListener { refreshServerStatus() }
     }
 
     override fun onResume() {
@@ -65,10 +66,13 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
             val b = _binding ?: return@launch
             assetsReady = ready
             if (ready) {
-                b.progressAssets.visibility = View.GONE
+                b.progressAssets.visibility = View.VISIBLE
+                b.progressAssets.isIndeterminate = false
+                b.progressAssets.progress = 100
                 b.btnPlay.isEnabled = true
                 b.btnPlay.text = "თამაშის გაშვება"
                 b.tvAssetsStatus.text = "თამაშის ფაილები მზადაა"
+                b.tvAssetsPercent.text = "100%"
             } else {
                 startAssetSync()
             }
@@ -84,6 +88,7 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
         b.progressAssets.visibility = View.VISIBLE
         b.progressAssets.isIndeterminate = true
         b.tvAssetsStatus.text = "თამაშის ფაილების შემოწმება..."
+        b.tvAssetsPercent.text = "..."
 
         val bridge = NativeAssetBridge(requireContext().applicationContext)
         viewLifecycleOwner.lifecycleScope.launch {
@@ -95,32 +100,40 @@ class GenesisHomeFragment : Fragment(R.layout.fragment_genesis_home) {
                         NativeAssetBridge.DownloadState.FetchingManifest -> {
                             current.progressAssets.isIndeterminate = true
                             current.tvAssetsStatus.text = "ფაილების სიის შემოწმება..."
+                            current.tvAssetsPercent.text = "..."
                         }
                         is NativeAssetBridge.DownloadState.Verifying -> {
                             val pct = if (state.total > 0) state.current * 100 / state.total else null
                             if (pct == null) {
                                 current.progressAssets.isIndeterminate = true
+                                current.tvAssetsPercent.text = "..."
                             } else {
                                 current.progressAssets.isIndeterminate = false
                                 current.progressAssets.progress = pct
+                                current.tvAssetsPercent.text = "$pct%"
                             }
                             current.tvAssetsStatus.text = "ფაილების შემოწმება (${state.current}/${state.total})..."
                         }
                         is NativeAssetBridge.DownloadState.Syncing -> {
                             current.progressAssets.isIndeterminate = false
                             current.progressAssets.progress = state.percent
+                            current.tvAssetsPercent.text = "${state.percent}%"
                             current.tvAssetsStatus.text =
-                                "თამაშის ფაილების გადმოწერა (${state.current}/${state.total}) · ${state.percent}%"
+                                "თამაშის ფაილების გადმოწერა (${state.current}/${state.total})"
                         }
                         is NativeAssetBridge.DownloadState.Complete -> {
                             assetsReady = true
-                            current.progressAssets.visibility = View.GONE
+                            current.progressAssets.isIndeterminate = false
+                            current.progressAssets.progress = 100
+                            current.tvAssetsPercent.text = "100%"
                             current.tvAssetsStatus.text = "თამაშის ფაილები მზადაა (${state.fileCount})"
                         }
                         is NativeAssetBridge.DownloadState.Error -> {
                             syncFailed = true
                             assetsReady = false
-                            current.progressAssets.visibility = View.GONE
+                            current.progressAssets.isIndeterminate = false
+                            current.progressAssets.progress = 0
+                            current.tvAssetsPercent.text = "0%"
                             current.tvAssetsStatus.text =
                                 "ფაილების ჩამოტვირთვა ვერ მოხერხდა (${state.detail ?: state.reason.name})"
                         }

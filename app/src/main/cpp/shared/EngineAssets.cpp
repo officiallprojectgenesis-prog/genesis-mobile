@@ -918,6 +918,12 @@ int RequestModel(lua_State* L) {
     if (kind == "object" || kind == "object-damageable" || kind == "timed-object" || kind == "clump") {
         id = NativeAllocateObjectModel(static_cast<int>(parent));
         if (id >= 0) nativeAllocated = true;
+    } else if (kind == "vehicle") {
+        id = NativeAllocateVehicleModel(static_cast<int>(parent));
+        if (id >= 0) nativeAllocated = true;
+    } else if (kind == "ped") {
+        id = NativeAllocatePedModel(static_cast<int>(parent));
+        if (id >= 0) nativeAllocated = true;
     }
     if (id < 0) {
         id = AllocateVirtualModelId();
@@ -1421,6 +1427,43 @@ void DropResourceModelAssets(uint32_t generation) {
 }
 
 bool CustomModelAllocated(uint32_t model) { return g_customModels.count(static_cast<int>(model)) > 0; }
+
+int CustomModelParent(uint32_t model) {
+    const int nativeParent = NativeCustomModelParent(static_cast<int>(model));
+    if (nativeParent >= 0) return nativeParent;
+    const auto it = g_customModels.find(static_cast<int>(model));
+    return it == g_customModels.end() ? -1 : it->second.parent;
+}
+
+bool IsCustomPedModel(uint32_t model) {
+    if (NativeCustomModelKind(static_cast<int>(model)) == 7) return true;
+    const auto it = g_customModels.find(static_cast<int>(model));
+    return it != g_customModels.end() && it->second.kind == "ped";
+}
+
+bool IsCustomVehicleModel(uint32_t model) {
+    if (NativeCustomModelKind(static_cast<int>(model)) == 6) return true;
+    const auto it = g_customModels.find(static_cast<int>(model));
+    return it != g_customModels.end() && it->second.kind == "vehicle";
+}
+
+int EffectiveVehicleModel(int model) {
+    if (model >= 400 && model <= 611) return model;
+    if (model > 0 && IsCustomVehicleModel(static_cast<uint32_t>(model))) {
+        const int parent = CustomModelParent(static_cast<uint32_t>(model));
+        if (parent >= 400 && parent <= 611) return parent;
+    }
+    return model;
+}
+
+int EffectivePedModel(int model) {
+    if (model >= 0 && model <= 312) return model;
+    if (model > 0 && IsCustomPedModel(static_cast<uint32_t>(model))) {
+        const int parent = CustomModelParent(static_cast<uint32_t>(model));
+        if (parent >= 0 && parent <= 312) return parent;
+    }
+    return model;
+}
 
 void ResetModelAssets() {
     ResetRadarMapTiles();

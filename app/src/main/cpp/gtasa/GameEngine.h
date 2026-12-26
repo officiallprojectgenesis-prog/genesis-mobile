@@ -246,6 +246,9 @@ bool NoteScriptWeather(int weather);
 bool CopyScriptWeather(int& weather);
 // createPed bookkeeping: model, heading in radians, frozen. False if that id is not a script ped.
 bool CopyScriptPedFacts(uint32_t id, int& model, float& headingRadians, bool& frozen);
+bool CopyScriptPedPose(uint32_t id, float& x, float& y, float& z);
+void EnsureRemoteSeated(uint32_t pedId, uint32_t vehicleId, uint8_t seat);
+void EnsureRemoteOnFoot(uint32_t pedId);
 // CClientPed::SetHealth for the local player. Clamped and written through the existing health lock.
 void NoteLocalHealth(float health);
 // Another player shot this ped. Health is reported in the next pure sync.

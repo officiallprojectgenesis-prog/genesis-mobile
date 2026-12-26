@@ -61,8 +61,8 @@ jobs:
             exit 1
           fi
           cp "$APK_PATH" release_assets/Project-Genesis-Mobile.apk
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
           cat > release_assets/version.json <<EOF
           {
             "versionCode": ${VERSION_CODE},
@@ -82,7 +82,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          TAG="v2.0.${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" \
             release_assets/Project-Genesis-Mobile.apk \
             release_assets/version.json \

@@ -5,6 +5,80 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@color/browser_canvas">
+
+    <!-- Top Brand Header (matching Project Genesis PC Electron Launcher) -->
+    <LinearLayout
+        android:id="@+id/topHeader"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:background="#E6080C12"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
+
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/genesis_logo" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/sa_bank_gothic"
+                android:letterSpacing="0.06"
+                android:text="PROJECT "
+                android:textColor="@color/browser_paper"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/sa_bank_gothic"
+                android:letterSpacing="0.06"
+                android:text="GENESIS"
+                android:textColor="@color/genesis_mint_soft"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:letterSpacing="0.12"
+                android:text="ROLEPLAY"
+                android:textColor="@color/browser_muted"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvAppVersion"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/genesis_pill_bg"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="3dp"
+            android:text="MOBILE"
+            android:textColor="@color/genesis_mint_soft"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/browser_line" />
+
     <FrameLayout
         android:id="@+id/fragmentContainer"
         android:layout_width="match_parent"
@@ -25,24 +99,38 @@
         android:background="@color/browser_card">
         <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="50dp"
             android:orientation="horizontal"
             android:gravity="center"
-            android:paddingHorizontal="12dp">
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
 
             <TextView
                 android:id="@+id/nav_servers"
                 style="@style/BrowserText.Tab"
+                android:layout_marginHorizontal="4dp"
+                android:paddingHorizontal="16dp"
                 android:text="მთავარი" />
+
+            <TextView
+                android:id="@+id/nav_files"
+                style="@style/BrowserText.Tab"
+                android:layout_marginHorizontal="4dp"
+                android:paddingHorizontal="16dp"
+                android:text="ფაილები" />
 
             <TextView
                 android:id="@+id/nav_settings"
                 style="@style/BrowserText.Tab"
+                android:layout_marginHorizontal="4dp"
+                android:paddingHorizontal="16dp"
                 android:text="პარამეტრები" />
 
             <TextView
                 android:id="@+id/quit"
                 style="@style/BrowserText.Tab"
+                android:layout_marginHorizontal="4dp"
+                android:paddingHorizontal="16dp"
                 android:text="გასვლა" />
         </LinearLayout>
     </HorizontalScrollView>

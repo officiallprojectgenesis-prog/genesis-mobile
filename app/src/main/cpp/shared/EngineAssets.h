@@ -13,5 +13,10 @@ void DropResourceModelAssets(uint32_t generation);
 bool CopyTxdDataForRadar(uint32_t id, uint32_t expectedGeneration, std::vector<uint8_t>& outBytes, bool& outFiltering);
 // A model id engineRequestModel gave a running resource.
 bool CustomModelAllocated(uint32_t model);
+int CustomModelParent(uint32_t model);
+bool IsCustomPedModel(uint32_t model);
+bool IsCustomVehicleModel(uint32_t model);
+int EffectiveVehicleModel(int model);
+int EffectivePedModel(int model);
 void ResetModelAssets();
 }

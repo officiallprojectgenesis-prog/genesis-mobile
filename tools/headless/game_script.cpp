@@ -25,6 +25,7 @@
 
 #include <unordered_map>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -518,6 +519,8 @@ void RegisterCustomIfpAlias(const std::string&, const std::string&) {}
 void SetPedAnimReplacement(uint32_t, const std::string&, const std::string&, const std::string&, const std::string&) {}
 void ClearPedAnimReplacement(uint32_t, const std::string&, const std::string&) {}
 bool IsAmbientSphereVisible(float, float, float, float, bool&) { return false; }
+static std::unordered_map<uint32_t, std::array<float, 3>> g_hostPedPos;
+
 uint32_t NoteScriptPed(int model, float x, float y, float z, float) {
     if (model < 0 || model > 312 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
     for (auto& slot : g_hostPeds) {
@@ -528,6 +531,7 @@ uint32_t NoteScriptPed(int model, float x, float y, float z, float) {
         if (model == 0) slot.clothes = HostDefaultCjClothes();
         slot.id = g_hostNextPed++;
         if (g_hostNextPed < 0x300001u) g_hostNextPed = 0x300001u;
+        g_hostPedPos[slot.id] = {x, y, z};
         PedQueries::Create(slot.id, false);
         return slot.id;
     }
@@ -538,6 +542,7 @@ bool ReleaseScriptPed(uint32_t id) {
     for (auto& slot : g_hostPeds) {
         if (!slot.used || slot.id != id) continue;
         slot.used = false;
+        g_hostPedPos.erase(id);
         PedQueries::Forget(id);
         return true;
     }
@@ -636,6 +641,16 @@ bool CopyScriptPedFacts(uint32_t id, int& model, float&, bool&) {
     }
     return false;
 }
+bool CopyScriptPedPose(uint32_t id, float& x, float& y, float& z) {
+    const auto it = g_hostPedPos.find(id);
+    if (it == g_hostPedPos.end()) return false;
+    x = it->second[0];
+    y = it->second[1];
+    z = it->second[2];
+    return true;
+}
+void EnsureRemoteSeated(uint32_t, uint32_t, uint8_t) {}
+void EnsureRemoteOnFoot(uint32_t) {}
 void NoteLocalHealth(float health) {
     if (!std::isfinite(health)) return;
     if (health < 0.f) health = 0.f;

@@ -12,7 +12,7 @@
 -->
 <style>
   :root {
-    --paper: #f6f4ed; --paper-dim: #d7d8d3; --blue: #b6d4fb; --cream: #f0d98d; --danger: #d07970;
+    --paper: #f8fafc; --paper-dim: #94a3b8; --mint: #34d399; --mint-soft: #9fe7c3; --danger: #f87171;
     --font-menu: 'SA Bank Gothic', 'Arial Narrow', 'Noto Sans', Arial, sans-serif;
     --font-ui: 'Segoe UI', Roboto, Arial, sans-serif;
   }
@@ -23,33 +23,38 @@
     padding: max(24px, var(--safe-top, 0px)) max(24px, var(--safe-right, 0px)) max(24px, var(--safe-bottom, 0px)) max(24px, var(--safe-left, 0px));
     font-family: var(--font-ui); color: var(--paper);
     background:
-      linear-gradient(90deg, rgba(0, 0, 0, 0.97), rgba(5, 7, 7, 0.82) 50%, rgba(0, 0, 0, 0.94)),
-      rgba(0, 0, 0, 0.72);
+      radial-gradient(circle at 50% 35%, rgba(52, 211, 153, 0.08), transparent 60%),
+      rgba(5, 8, 12, 0.92);
   }
   .modal {
-    width: min(620px, 100%); max-height: min(78vh, 680px); overflow: auto; padding: 36px 40px 32px;
-    border: 1px solid rgba(228, 210, 159, 0.24); border-left: 4px solid var(--danger);
-    background: rgba(3, 5, 5, 0.98); box-shadow: 18px 18px 0 rgba(0, 0, 0, 0.58);
+    width: min(560px, 100%); max-height: min(80vh, 680px); overflow: auto; padding: 30px 32px 26px;
+    border: 1px solid rgba(52, 211, 153, 0.28); border-radius: 20px;
+    background: rgba(10, 15, 22, 0.96); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
     animation: enter 180ms ease-out backwards;
   }
-  @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes enter { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
   .modal__title {
-    margin-bottom: 15px; display: flex; align-items: center; gap: 10px; color: var(--blue);
-    font-family: var(--font-menu); font-weight: normal; font-size: clamp(25px, 2vw, 32px); line-height: 1.15;
-    letter-spacing: 0.045em; text-transform: uppercase;
+    margin-bottom: 14px; display: flex; align-items: center; gap: 10px; color: var(--paper);
+    font-family: var(--font-menu); font-weight: bold; font-size: clamp(20px, 2vw, 26px); line-height: 1.2;
+    letter-spacing: 0.05em; text-transform: uppercase;
   }
-  .modal__title svg { flex: none; width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
+  .modal__title svg { flex: none; width: 18px; height: 18px; stroke: var(--danger); stroke-width: 2.4; fill: none; stroke-linecap: round; }
   .modal__error {
-    margin-bottom: 16px; color: var(--danger); font-size: 13px; line-height: 1.55;
+    margin-bottom: 18px; padding: 12px 14px; border-radius: 12px;
+    background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.25);
+    color: #fca5a5; font-size: 13.5px; line-height: 1.55;
     max-height: 42vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   }
-  .modal__actions { margin-top: 20px; display: flex; justify-content: flex-end; gap: 18px; }
+  .modal__actions { margin-top: 20px; display: flex; justify-content: flex-end; gap: 12px; }
   .modal__btn {
-    min-width: 112px; height: 40px; padding: 0 18px; border: 1px solid rgba(228, 210, 159, 0.46);
-    background: rgba(182, 212, 251, 0.05); color: var(--paper); font-family: var(--font-ui); font-size: 13px;
-    font-weight: 700; line-height: 38px; letter-spacing: 0.09em; text-transform: uppercase; cursor: pointer;
+    min-width: 124px; height: 42px; padding: 0 18px; border-radius: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(20, 28, 39, 0.9); color: var(--paper); font-family: var(--font-ui); font-size: 13px;
+    font-weight: 700; line-height: 40px; letter-spacing: 0.04em; cursor: pointer;
   }
-  .modal__btn--primary, .modal__btn:active { border-color: var(--cream); background: rgba(182, 212, 251, 0.12); color: var(--blue); }
+  .modal__btn--primary, .modal__btn:active {
+    border-color: var(--mint); background: var(--mint); color: #04130d;
+  }
 </style>
 </head>
 <body>

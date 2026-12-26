@@ -56,7 +56,7 @@ class GameFilesFragment : Fragment(R.layout.fragment_game_files) {
         b.transfer.setOnClickListener { requestTransfer() }
         b.refresh.setOnClickListener { model.refresh() }
         b.folder.setOnClickListener { back.handleOnBackPressed() }
-        b.search.findViewById<TextView>(androidx.appcompat.R.id.search_src_text).apply {
+        b.search.findViewById<TextView>(androidx.appcompat.R.id.search_src_text)?.apply {
             setTextAppearance(R.style.BrowserText_Small)
             setHintTextColor(requireContext().getColor(R.color.browser_muted))
         }

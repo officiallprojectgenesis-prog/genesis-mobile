@@ -1,15 +1,15 @@
 <resources>
-    <!-- Project Genesis Obsidian + Muted Mint palette -->
-    <color name="game_file_missing">#FF726C</color>
-    <color name="browser_online_dot">#93C5B3</color>
-    <color name="browser_amber">#93C5B3</color>
-    <color name="browser_canvas">#07090D</color>
-    <color name="browser_card">#0D1017</color>
-    <color name="browser_selected">#161B26</color>
-    <color name="browser_glass">#CC0D1017</color>
-    <color name="browser_line">#26FFFFFF</color>
-    <color name="browser_paper">#F6F4ED</color>
-    <color name="browser_muted">#9CA3AF</color>
+    <!-- Project Genesis Obsidian + Neon Emerald palette -->
+    <color name="game_file_missing">#F87171</color>
+    <color name="browser_online_dot">#34D399</color>
+    <color name="browser_amber">#34D399</color>
+    <color name="browser_canvas">#06090D</color>
+    <color name="browser_card">#0A0F16</color>
+    <color name="browser_selected">#12261E</color>
+    <color name="browser_glass">#E00B1017</color>
+    <color name="browser_line">#2434D399</color>
+    <color name="browser_paper">#F8FAFC</color>
+    <color name="browser_muted">#94A3B8</color>
 
     <style name="BrowserText" parent="">
         <item name="android:fontFamily">@font/sa_bank_gothic</item>
@@ -46,8 +46,8 @@
         <item name="android:textColor">@color/browser_amber</item>
         <item name="iconTint">@color/browser_amber</item>
         <item name="strokeColor">@color/browser_amber</item>
-        <item name="backgroundTint">#23FFBB4E</item>
-        <item name="cornerRadius">4dp</item>
+        <item name="backgroundTint">#1F34D399</item>
+        <item name="cornerRadius">10dp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingHorizontal">10dp</item>

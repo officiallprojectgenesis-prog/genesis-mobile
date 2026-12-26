@@ -5,6 +5,7 @@
 #include "LuaMarkerApi.h"
 
 #include "LuaApiExtra.h"
+#include "LuaFieldApi.h"
 #include "LuaSpatialApi.h"
 #include "LuaVMStub.h"
 #include "ServerWorld.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -41,7 +43,8 @@ struct Marker {
 };
 
 std::unordered_map<uint32_t, Marker> g_markers;
-bool g_diagDraw = false;
+std::mutex g_publishedMarkersMu;
+std::vector<ClientMarkerSnapshot> g_publishedMarkers;
 bool g_diagLimits = false;
 bool g_diagArea = false;
 
@@ -222,9 +225,7 @@ Marker* Edit(uint32_t id) {
 }
 
 void NoteDraw() {
-    if (g_diagDraw) return;
-    g_diagDraw = true;
-    LUA_LOGE("DIAG createMarker: CClientCheckpoint, CClient3DMarker and CClientCorona are not created");
+    PublishClientMarkersFromVm();
 }
 
 void ApplyKind(Marker& marker, Kind kind) {
@@ -444,6 +445,7 @@ int SetMarkerType(lua_State* L) {
         if (kind == 0xFF) return;
         if (Marker* marker = Edit(child)) ApplyKind(*marker, static_cast<Kind>(kind));
     });
+    PublishClientMarkersFromVm();
     lua_pushboolean(L, kind != 0xFF ? 1 : 0);
     return 1;
 }
@@ -468,6 +470,7 @@ int SetMarkerSize(lua_State* L) {
         if (marker->server) ServerWorld::UpdateMarker(marker->id, nullptr, nullptr, &marker->size, nullptr, nullptr, nullptr);
         changed = true;
     });
+    if (changed) PublishClientMarkersFromVm();
     lua_pushboolean(L, changed ? 1 : 0);
     return 1;
 }
@@ -512,6 +515,7 @@ int SetMarkerColor(lua_State* L) {
         }
         changed = true;
     });
+    if (changed) PublishClientMarkersFromVm();
     lua_pushboolean(L, changed ? 1 : 0);
     return 1;
 }
@@ -541,6 +545,7 @@ int SetMarkerTarget(lua_State* L) {
         }
         changed = true;
     });
+    if (changed) PublishClientMarkersFromVm();
     lua_pushboolean(L, changed ? 1 : 0);
     return 1;
 }
@@ -564,6 +569,7 @@ int SetMarkerIcon(lua_State* L) {
         if (marker->server) ServerWorld::UpdateMarker(marker->id, nullptr, nullptr, nullptr, &marker->icon, nullptr, nullptr);
         changed = true;
     });
+    if (changed) PublishClientMarkersFromVm();
     lua_pushboolean(L, changed ? 1 : 0);
     return 1;
 }
@@ -647,6 +653,7 @@ int SetMarkerTargetArrowProperties(lua_State* L) {
         }
         changed = true;
     });
+    if (changed) PublishClientMarkersFromVm();
     lua_pushboolean(L, changed ? 1 : 0);
     return 1;
 }
@@ -658,6 +665,7 @@ int SetCoronaReflectionEnabled(lua_State* L) {
         return Hard(L, "setCoronaReflectionEnabled", "Expected boolean at argument 2, got " + ParserGot(L, 2));
     if (marker.kind != Kind::Corona) return Fail(L);
     if (Marker* item = Edit(marker.id)) item->reflection = lua_toboolean(L, 2) != 0;
+    PublishClientMarkersFromVm();
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -734,12 +742,17 @@ int SetElementPositionMarker(lua_State* L) {
     marker->z = z;
     RetainMarkerColShape(marker->id, static_cast<int>(marker->kind), marker->x, marker->y, marker->z, marker->size);
     if (marker->server) ServerWorld::NoteElementPosition(id, x, y, z);
+    else PublishClientMarkersFromVm();
     lua_pushboolean(L, 1);
     return 1;
 }
 
 void Register(lua_State* L) {
     g_markers.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_publishedMarkersMu);
+        g_publishedMarkers.clear();
+    }
     const struct { const char* name; lua_CFunction fn; } binds[] = {
         {"createMarker", CreateMarker},
         {"renderScriptImportantArea", RenderScriptImportantArea},
@@ -775,8 +788,58 @@ void Register(lua_State* L) {
 }  // namespace
 
 void MarkerRelease(uint32_t id) {
-    g_markers.erase(id);
+    const bool erased = g_markers.erase(id) > 0;
     ReleaseMarkerColShape(id);
+    if (erased) PublishClientMarkersFromVm();
+}
+
+void PublishClientMarkersFromVm() {
+    std::vector<ClientMarkerSnapshot> next;
+    next.reserve(g_markers.size());
+    for (auto it = g_markers.begin(); it != g_markers.end();) {
+        if (it->second.server) {
+            ++it;
+            continue;
+        }
+        if (!KnownClientElement(it->first)) {
+            it = g_markers.erase(it);
+            continue;
+        }
+        const Marker& m = it->second;
+        uint8_t interior = 0, elemAlpha = 255;
+        uint16_t dimension = 0;
+        bool collisions = true, frozen = false;
+        ClientElementWorldState(m.id, interior, dimension, collisions, frozen, elemAlpha);
+        ClientMarkerSnapshot snap;
+        snap.id = m.id;
+        snap.kind = static_cast<int>(m.kind);
+        snap.x = m.x;
+        snap.y = m.y;
+        snap.z = m.z;
+        snap.size = m.size;
+        snap.r = m.r;
+        snap.g = m.g;
+        snap.b = m.b;
+        snap.a = (elemAlpha < 255) ? ((m.a * static_cast<int>(elemAlpha)) / 255) : m.a;
+        snap.ignoreAlpha = m.ignoreAlpha;
+        snap.icon = m.icon;
+        snap.hasTarget = m.hasTarget;
+        snap.targetX = m.targetX;
+        snap.targetY = m.targetY;
+        snap.targetZ = m.targetZ;
+        snap.reflection = m.reflection;
+        snap.dimension = dimension;
+        snap.interior = interior;
+        next.push_back(snap);
+        ++it;
+    }
+    std::lock_guard<std::mutex> lock(g_publishedMarkersMu);
+    g_publishedMarkers.swap(next);
+}
+
+void CopyPublishedClientMarkers(std::vector<ClientMarkerSnapshot>& out) {
+    std::lock_guard<std::mutex> lock(g_publishedMarkersMu);
+    out = g_publishedMarkers;
 }
 
 uint32_t MarkerColShape(uint32_t id) {

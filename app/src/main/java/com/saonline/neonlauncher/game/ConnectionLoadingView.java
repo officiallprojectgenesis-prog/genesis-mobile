@@ -55,7 +55,7 @@ public final class ConnectionLoadingView extends View {
         this.gameDirectory = gameDirectory;
         setClickable(true);   // the screen covers the game; touches stay here
         setVisibility(GONE);
-        text.setColor(0xFFE4D29F);
+        text.setColor(0xFF9FE7C3);
         Typeface face = null;
         File font = gameFile("MTA/cgui/sabankgothic.ttf");
         if (font != null) {
@@ -211,32 +211,44 @@ public final class ConnectionLoadingView extends View {
             canvas.drawBitmap(artwork, src, dst, image);
         }
 
-        // Readability layers (CGraphics.cpp:2609-2610).
-        rect(canvas, 0, 0, vw, vh, 0x30000000);
-        rect(canvas, 0, vh * 0.78f, vw, vh * 0.22f, 0x78000000);
+        // Readability layers + Project Genesis emerald glass bar.
+        rect(canvas, 0, 0, vw, vh, 0x4504070B);
+        rect(canvas, 0, vh * 0.74f, vw, vh * 0.26f, 0xB005080D);
 
-        final float uiScale = Math.max(0.75f, Math.min(Math.min(vw / 1920f, vh / 1080f), 2.0f));
-        final float barWidth = Math.min(vw * 0.42f, 720f * uiScale);
-        final float barHeight = Math.max(7f, 10f * uiScale);
+        final float uiScale = Math.max(0.78f, Math.min(Math.min(vw / 1920f, vh / 1080f), 2.0f));
+        final float barWidth = Math.min(vw * 0.48f, 760f * uiScale);
+        final float barHeight = Math.max(8f, 10f * uiScale);
         final float barX = (vw - barWidth) * 0.5f;
-        final float barY = vh - bottomCutoutInset - 62f * uiScale;
-        final float textScale = 0.68f * uiScale;
+        final float barY = vh - bottomCutoutInset - 58f * uiScale;
+        final float textScale = 0.65f * uiScale;
+        final float radius = barHeight * 0.5f;
 
         if (!status.isEmpty()) {
-            // DT_LEFT at the top of the rect (barY - 34 * uiScale).
             text.setTextSize(FONT_PX * textScale);
+            text.setColor(0xFFF8FAFC);
             Paint.FontMetrics fm = text.getFontMetrics();
-            canvas.drawText(status, barX, barY - 34f * uiScale - fm.ascent, text);
+            canvas.drawText(status, barX, barY - 30f * uiScale - fm.ascent, text);
+            String pct = Math.round(barFill * 100f) + "%";
+            text.setColor(0xFF34D399);
+            float pctW = text.measureText(pct);
+            canvas.drawText(pct, barX + barWidth - pctW, barY - 30f * uiScale - fm.ascent, text);
         }
 
-        rect(canvas, barX - 2f, barY - 2f, barWidth + 4f, barHeight + 4f, 0xD8000000);
-        rect(canvas, barX, barY, barWidth, barHeight, 0xB04A5A6B);
+        fill.setAntiAlias(true);
+        dst.set(barX - 2f, barY - 2f, barX + barWidth + 2f, barY + barHeight + 2f);
+        fill.setColor(0xE0060A0F);
+        canvas.drawRoundRect(dst, radius + 2f, radius + 2f, fill);
 
-        // Whole-load fill (phone addition; the desktop bar restarts per phase).
-        if (barFill > 0f) rect(canvas, barX, barY, barWidth * barFill, barHeight, 0xFFACCBF1);
+        dst.set(barX, barY, barX + barWidth, barY + barHeight);
+        fill.setColor(0x801E293B);
+        canvas.drawRoundRect(dst, radius, radius, fill);
+
+        if (barFill > 0f) {
+            dst.set(barX, barY, barX + Math.max(barHeight, barWidth * barFill), barY + barHeight);
+            fill.setColor(0xFF34D399);
+            canvas.drawRoundRect(dst, radius, radius, fill);
+        }
         if (segStart >= 0f && segEnd > segStart) {
-            // The desktop moving segment (CGraphics.cpp:2628-2644: 22% wide, 1600 ms sweep), kept inside the
-            // part of the bar the current phase still owns, at half strength over the empty track.
             float regionX = barX + barWidth * segStart;
             float regionW = barWidth * (Math.min(segEnd, 1f) - segStart);
             float segmentWidth = Math.min(regionW, barWidth * 0.22f);
@@ -245,7 +257,11 @@ public final class ConnectionLoadingView extends View {
             float segmentX = regionX - segmentWidth + (regionW + segmentWidth) * cycle;
             float start = Math.max(regionX, segmentX);
             float endX = Math.min(regionX + regionW, segmentX + segmentWidth);
-            if (endX > start) rect(canvas, start, barY, endX - start, barHeight, 0x80ACCBF1);
+            if (endX > start) {
+                dst.set(start, barY, endX, barY + barHeight);
+                fill.setColor(0x999FE7C3);
+                canvas.drawRoundRect(dst, radius, radius, fill);
+            }
             postInvalidateOnAnimation();
         }
     }

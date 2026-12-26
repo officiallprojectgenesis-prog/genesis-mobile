@@ -1305,10 +1305,10 @@ bool NativeSetPlayerMoney(int32_t amount, bool instant) {
 constexpr size_t kEntityRwObjectOff = 0x20;
 
 bool NativeGetPedBonePosition(uint32_t id, uint32_t boneId, float outPos[3]) {
-    if (!g_pedGetBonePosition || !outPos) return false;
+    if (!outPos) return false;
     bool ok = false;
     float pos[3] = {0.f, 0.f, 0.f};
-    if (!GameTasks::RunQuery([id, boneId, &ok, &pos]() {
+    if (g_pedGetBonePosition && GameTasks::RunQuery([id, boneId, &ok, &pos]() {
             void* ped = Game::ElementEntity(id);
             if (!ped) return;
             auto* bytes = static_cast<uint8_t*>(ped);
@@ -1322,13 +1322,37 @@ bool NativeGetPedBonePosition(uint32_t id, uint32_t boneId, float outPos[3]) {
                 pos[2] = out.z;
                 ok = true;
             }
-        })) {
-        return false;
+        }) && ok) {
+        outPos[0] = pos[0];
+        outPos[1] = pos[1];
+        outPos[2] = pos[2];
+        return true;
     }
-    if (!ok) return false;
-    outPos[0] = pos[0];
-    outPos[1] = pos[1];
-    outPos[2] = pos[2];
+    // Fallback while the ped model/RwObject is streaming in so scripts (nametag, pAttach, HUDs)
+    // never fail with nil/false on a valid player or ped element.
+    float bx = 0.f, by = 0.f, bz = 0.f, heading = 0.f;
+    bool haveBase = false;
+    if (id == ServerWorld::LocalPlayer() && id != 0) {
+        Game::CopyPose(bx, by, bz, heading);
+        haveBase = true;
+    } else if (Game::CopyScriptPedPose(id, bx, by, bz)) {
+        haveBase = true;
+    } else if (Game::CopyRemotePose(id, bx, by, bz)) {
+        haveBase = true;
+    } else if (ServerWorld::ElementPose(id, bx, by, bz)) {
+        const char* kind = ServerWorld::ElementKindName(id);
+        haveBase = kind && (std::strcmp(kind, "player") == 0 || std::strcmp(kind, "ped") == 0);
+    }
+    if (!haveBase || !std::isfinite(bx) || !std::isfinite(by) || !std::isfinite(bz)) return false;
+    float zOff = 0.25f;
+    if (boneId >= 5u && boneId <= 8u) zOff = 0.68f;         // neck / head / brow / jaw
+    else if (boneId == 3u || boneId == 4u || boneId == 21u || boneId == 31u) zOff = 0.38f; // upper torso / clavicles
+    else if (boneId == 1u || boneId == 2u) zOff = 0.05f;    // pelvis / spine
+    else if (boneId == 42u || boneId == 52u) zOff = -0.45f; // knees
+    else if (boneId == 43u || boneId == 53u || boneId == 44u || boneId == 54u) zOff = -0.88f; // ankles / feet
+    outPos[0] = bx;
+    outPos[1] = by;
+    outPos[2] = bz + zOff;
     return true;
 }
 

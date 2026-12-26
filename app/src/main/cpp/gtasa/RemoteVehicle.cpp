@@ -120,6 +120,11 @@ void ApplyOccupied(uint32_t playerId, uint32_t vehicleId, uint8_t seat, const Ve
         DIAG("PLAYER_VEHICLE_PURESYNC player=%u invalid vehicle", playerId);
         return;
     }
+    if (playerId != 0 && playerId != 0xFFFFFFFFu && playerId != ServerWorld::LocalPlayer()) {
+        ServerWorld::NotePlayerSeen(playerId);
+        SetOccupant(playerId, vehicleId, seat);
+        Game::EnsureRemoteSeated(playerId, vehicleId, seat);
+    }
     if (seat != 0 || !s.hasDriverBlock) {
         float vx = 0.f, vy = 0.f, vz = 0.f;
         if (ServerWorld::ElementPose(vehicleId, vx, vy, vz)) {

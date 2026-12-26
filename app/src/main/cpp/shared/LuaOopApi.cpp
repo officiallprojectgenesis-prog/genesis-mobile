@@ -1461,8 +1461,8 @@ addMethods(DxFont, { create = "dxCreateFont" })
 local SVG = defineClass("SVG", "DxTexture", { "svg" })
 addMethods(SVG, { create = "svgCreate", getSize = vec2Getter("svgGetSize"), setSize = "svgSetSize", getDocumentXML = "svgGetDocumentXML", setDocumentXML = "svgSetDocumentXML", setUpdateCallback = "svgSetUpdateCallback" })
 
-local Browser = defineClass("Browser", "DxTexture", { "webbrowser" })
-addMethods(Browser, { create = "createBrowser", loadURL = "loadBrowserURL", isLoading = "isBrowserLoading", getURL = "getBrowserURL", getTitle = "getBrowserTitle", executeJavascript = "executeBrowserJavascript", setVolume = "setBrowserVolume", focus = "focusBrowser", resize = "resizeBrowser", reloadPage = "reloadBrowserPage", navigateBack = "navigateBrowserBack", navigateForward = "navigateBrowserForward" })
+local Browser = defineClass("Browser", "DxTexture", { "webbrowser", "browser" })
+addMethods(Browser, { create = "createBrowser", loadURL = "loadBrowserURL", isLoading = "isBrowserLoading", getURL = "getBrowserURL", getTitle = "getBrowserTitle", executeJavascript = "executeBrowserJavascript", setVolume = "setBrowserVolume", focus = "focusBrowser", resize = "resizeBrowser", reloadPage = "reloadBrowserPage", navigateBack = "navigateBrowserBack", navigateForward = "navigateBrowserForward", canNavigateBack = "canBrowserNavigateBack", canNavigateForward = "canBrowserNavigateForward", injectMouseMove = "injectBrowserMouseMove", injectMouseDown = "injectBrowserMouseDown", injectMouseUp = "injectBrowserMouseUp", injectMouseWheel = "injectBrowserMouseWheel", setRenderingPaused = "setBrowserRenderingPaused", isRenderingPaused = "isBrowserRenderingPaused" })
 
 local EngineTXD = defineClass("EngineTXD", "Element", { "txd" })
 addMethods(EngineTXD, { create = "engineLoadTXD", import = "engineImportTXD" })

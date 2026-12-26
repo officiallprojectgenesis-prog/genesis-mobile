@@ -1,4 +1,5 @@
 #include "PacketHandler.h"
+#include "EngineAssets.h"
 #include "CorePackets.h"
 #include "SyncTypes.h"
 #include "NativeTaskSync.h"
@@ -540,11 +541,11 @@ bool HandleLuaElementRPC(const uint8_t* body, size_t length, size_t bits) {
                 logUnported("model on this element kind not ported");
                 return true;
             }
-            if (pedLike && model > 312) {
+            if (pedLike && model > 312 && !WorldRPG::Script::IsCustomPedModel(model)) {
                 logUnported("server model id outside 0..312 not resolved (ResolveModelID)");
                 return true;
             }
-            if (vehicleLike && (model < 400 || model > 611)) {
+            if (vehicleLike && (model < 400 || model > 611) && !WorldRPG::Script::IsCustomVehicleModel(model)) {
                 logUnported("vehicle model id outside 400..611 not resolved (ResolveModelID)");
                 return true;
             }
@@ -1126,6 +1127,8 @@ bool HandlePlayerPureSync(const uint8_t* body, size_t length, size_t bits) {
     const int sy = static_cast<int>(static_cast<int8_t>(stickY)) * 128 / 127;
     if (id != WorldRPG::ServerWorld::LocalPlayer()) {
         WorldRPG::ServerWorld::NotePlayerSeen(id);
+        WorldRPG::RemoteVehicle::ClearOccupant(id);
+        WorldRPG::Game::EnsureRemoteOnFoot(id);
         WorldRPG::ServerWorld::NotePlayerPing(id, latency);
         WorldRPG::ServerWorld::NoteElementPosition(id, x, y, z);
         WorldRPG::ServerWorld::NoteElementHeading(id, heading);

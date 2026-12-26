@@ -13,6 +13,7 @@
 #include "RenderGuard.h"
 #include "GTASAOffsets.h"
 #include "../shared/ServerWorld.h"
+#include "../shared/EngineAssets.h"
 #include "PedInterpolator.h"
 #include "../shared/VehicleSync.h"
 #include "../shared/entity/EntityVehicleModels.h"
@@ -687,7 +688,8 @@ static bool EnsureStreamedModel(int model, int limit) {
 
 static bool EnsurePedModel(int model) {
     if (model == 0) return false;
-    return EnsureStreamedModel(model, 312);
+    const int limit = (model > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(model))) ? 19999 : 312;
+    return EnsureStreamedModel(model, limit);
 }
 
 struct ClothesApi {
@@ -1604,7 +1606,8 @@ static void DropBody(void* body, bool car, bool pooled = false) {
 }
 
 static bool EnsureWorldModel(int model) {
-    return EnsureStreamedModel(model, 611);
+    const int limit = (model > 611 && Script::IsCustomVehicleModel(static_cast<uint32_t>(model))) ? 19999 : 611;
+    return EnsureStreamedModel(model, limit);
 }
 
 static int g_gameFrame = 0;
@@ -4493,6 +4496,38 @@ static void ApplyLocalPedRpcs() {
         const float radians = g_pendingLocalRotation.load();
         if (std::isfinite(radians)) SetRemotePedHeading(ped, radians);
     }
+    const int desiredLocalModel = ServerWorld::ModelOf(local);
+    const int16_t currentLocalModel = *reinterpret_cast<const int16_t*>(static_cast<const unsigned char*>(ped) + 0x32);
+    const bool validDesiredLocal =
+        (desiredLocalModel >= 0 && desiredLocalModel <= 312 &&
+         desiredLocalModel != 74 && desiredLocalModel != 149 && desiredLocalModel != 208) ||
+        (desiredLocalModel > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(desiredLocalModel)));
+    if (validDesiredLocal && desiredLocalModel != currentLocalModel) {
+        if (desiredLocalModel == 0 || PedModelSettled(desiredLocalModel)) {
+            static void (*setPedModel)(void*, unsigned) = nullptr;
+            static void (*entityDeleteRw)(void*) = nullptr;
+            static bool resolvedLocalModelFns = false;
+            if (!resolvedLocalModelFns) {
+                resolvedLocalModelFns = true;
+                if (void* handle = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL)) {
+                    setPedModel = reinterpret_cast<void (*)(void*, unsigned)>(dlsym(handle, "_ZN4CPed13SetModelIndexEj"));
+                    entityDeleteRw = reinterpret_cast<void (*)(void*)>(dlsym(handle, "_ZN7CEntity14DeleteRwObjectEv"));
+                }
+            }
+            if (setPedModel) {
+                if (entityDeleteRw && *reinterpret_cast<void* const*>(static_cast<const unsigned char*>(ped) + 0x20)) {
+                    entityDeleteRw(ped);
+                }
+                if (desiredLocalModel == 0 && g_requestSpecial && g_loadAll) {
+                    g_requestSpecial(0, "player", 26);
+                    g_loadAll(true);
+                }
+                setPedModel(ped, static_cast<unsigned>(desiredLocalModel));
+                if (desiredLocalModel == 0) DressCj(ped, false);
+                ENGINE_LOGI("Local player model updated %d -> %d", static_cast<int>(currentLocalModel), desiredLocalModel);
+            }
+        }
+    }
     ApplyLocalPlayerClothes(ped);
     RunPedRpcOps(local, ped, true, nullptr);
     PendingLocalWasted localKill;
@@ -4595,7 +4630,7 @@ static void ApplyRemotePeds() {
                     }
                     if (!ped.observerHasHeading) ped.heading = actor.heading;
                 }
-            } else if (actor.kind == 2 && actor.model >= 400) {
+            } else if (actor.kind == 2 && (actor.model >= 400 || Script::IsCustomVehicleModel(static_cast<uint32_t>(std::max(0, actor.model))))) {
                 auto& car = g_remoteCars[actor.id];
                 car.model = actor.model;
                 car.hosted = actor.hosted;
@@ -4742,7 +4777,8 @@ static void ApplyRemotePeds() {
         int model = ServerWorld::ModelOf(id);
         // Model 0 is CJ. A body with private player data (desktop CPlayerPedSA ctor) is dressed from its own
         // CPedClothesDesc (DressRemoteCj). Without that support it stays skin 7, as before.
-        if (model < 0 || model > 312 || (model == 0 && !CanAttachPrivatePlayerData())) model = 7;
+        const bool isCustomPed = model > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(model));
+        if (model < 0 || (model > 312 && !isCustomPed) || (model == 0 && !CanAttachPrivatePlayerData())) model = 7;
         void* body = nullptr;
         auto found = g_remoteBodies.find(id);
         if (found == g_remoteBodies.end()) {
@@ -5455,7 +5491,9 @@ static void ApplyRemotePeds() {
     auto bodies = std::count_if(cars.begin(), cars.end(), [](const auto& car) { return car.record->body != nullptr; });
     for (const auto& car : cars) {
         const uint32_t id = car.id;
-        if (!PlausiblePosition(car.x, car.y, car.z) || car.model < 400 || car.model > 611) continue;
+        const bool validCarModel = (car.model >= 400 && car.model <= 611) ||
+                                   (car.model > 0 && Script::IsCustomVehicleModel(static_cast<uint32_t>(car.model)));
+        if (!PlausiblePosition(car.x, car.y, car.z) || !validCarModel) continue;
         RemoteCar& record = *car.record;
         void* body = record.body;
         if (body && record.spawnedModel != 0 && record.spawnedModel != car.model && body != localVehicle) {
@@ -5463,6 +5501,9 @@ static void ApplyRemotePeds() {
                 std::lock_guard lock(g_remoteMutex);
                 if (record.body == body && record.spawnedModel != car.model) {
                     UnseatPedsInCarLocked(id);
+                    for (auto& [pedId, req] : g_seatRequests) {
+                        if (req.seated && req.vehicleId == id) req.serial = ++g_seatSerial;
+                    }
                     DropCarLocked(id, record);
                     body = nullptr;
                     if (bodies > 0) --bodies;
@@ -5795,7 +5836,8 @@ void ServiceScriptStage(bool playerReady) {
             }
             // Wait until g_setupPlayer(0) has run so AttachPrivatePlayerData can seed private CPlayerPedData.
             if (playerReady && slot.spawn && !slot.body && !doSpawn) {
-                const int effectiveModel = (slot.model <= 0 || slot.model > 312)
+                const bool customScriptPed = slot.model > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(slot.model));
+                const int effectiveModel = (slot.model <= 0 || (slot.model > 312 && !customScriptPed))
                     ? ((slot.model == 0 && CanAttachPrivatePlayerData()) ? 0 : 7)
                     : slot.model;
                 if (!PedModelSettled(effectiveModel)) continue;
@@ -5833,6 +5875,25 @@ void ServiceScriptStage(bool playerReady) {
         std::lock_guard<std::mutex> lock(g_scriptMu);
         for (auto& slot : g_scriptPeds) {
             if (!slot.used || !slot.body) continue;
+            const int16_t curBodyModel = *reinterpret_cast<const int16_t*>(static_cast<const unsigned char*>(slot.body) + 0x32);
+            const int wantModel = (slot.model == 0 && !CanAttachPrivatePlayerData()) ? 7 : slot.model;
+            if (wantModel > 0 && curBodyModel != wantModel && PedModelSettled(wantModel)) {
+                static void (*setPedModel)(void*, unsigned) = nullptr;
+                static void (*entityDeleteRw)(void*) = nullptr;
+                static bool resolvedScriptModelFns = false;
+                if (!resolvedScriptModelFns) {
+                    resolvedScriptModelFns = true;
+                    if (void* handle = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL)) {
+                        setPedModel = reinterpret_cast<void (*)(void*, unsigned)>(dlsym(handle, "_ZN4CPed13SetModelIndexEj"));
+                        entityDeleteRw = reinterpret_cast<void (*)(void*)>(dlsym(handle, "_ZN7CEntity14DeleteRwObjectEv"));
+                    }
+                }
+                if (setPedModel) {
+                    if (entityDeleteRw && *reinterpret_cast<void* const*>(static_cast<const unsigned char*>(slot.body) + 0x20))
+                        entityDeleteRw(slot.body);
+                    setPedModel(slot.body, static_cast<unsigned>(wantModel));
+                }
+            }
             if (slot.pose) {
                 pose = slot;
                 slot.pose = false;
@@ -5890,7 +5951,8 @@ void ServiceScriptStage(bool playerReady) {
 }  // namespace
 
 uint32_t NoteScriptPed(int model, float x, float y, float z, float rotationDegrees) {
-    if (model < 0 || model > 312 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
+    const bool customPed = model > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(model));
+    if (model < 0 || (model > 312 && !customPed) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
     float rad = rotationDegrees * 0.01745329251f;
     constexpr float kPi = 3.14159265f;
     if (std::isfinite(rad)) {
@@ -5938,7 +6000,8 @@ bool ReleaseScriptPed(uint32_t id) {
 }
 
 bool NoteScriptPedModel(uint32_t id, int model) {
-    if (model < 0 || model > 312 || model == 74 || model == 149 || model == 208) return false;
+    const bool customPed = model > 312 && Script::IsCustomPedModel(static_cast<uint32_t>(model));
+    if (model < 0 || (model > 312 && !customPed) || model == 74 || model == 149 || model == 208) return false;
     std::lock_guard<std::mutex> lock(g_scriptMu);
     for (auto& slot : g_scriptPeds) {
         if (!slot.used || slot.id != id || slot.drop) continue;
@@ -6219,6 +6282,18 @@ bool CopyScriptPedFacts(uint32_t id, int& model, float& headingRadians, bool& fr
     return false;
 }
 
+bool CopyScriptPedPose(uint32_t id, float& x, float& y, float& z) {
+    std::lock_guard<std::mutex> lock(g_scriptMu);
+    for (const auto& slot : g_scriptPeds) {
+        if (!slot.used || slot.drop || slot.id != id) continue;
+        x = slot.x;
+        y = slot.y;
+        z = slot.z;
+        return true;
+    }
+    return false;
+}
+
 void NoteLocalHealth(float health) {
     // CClientPed::SetHealth clamps to GetMaxHealth. The phone does not read that max,
     // so the stored value stays inside 0..200, which covers the default 100 and the
@@ -6316,7 +6391,7 @@ bool IsTrafficVehicleOnGround(uint32_t id) {
             }
             return fns;
         }();
-        const int model = ServerWorld::ModelOf(id);
+        const int model = Script::EffectiveVehicleModel(ServerWorld::ModelOf(id));
         if (model < 400 || model > 611) return;
         if (ground.bikeAirborne && ((ground.bike && ground.bike(model)) || (ground.bmx && ground.bmx(model))))
             onGround = !ground.bikeAirborne(body);
@@ -8339,7 +8414,11 @@ void NoteRemoteSpawn(uint32_t id) {
     {
         std::lock_guard<std::mutex> lock(g_remoteMutex);
         RemotePed& ped = g_remotePeds[id];
-        g_seatRequests.erase(id);
+        RemoteSeatRequest& req = g_seatRequests[id];
+        req.vehicleId = kNoVehicle;
+        req.seat = 0;
+        req.seated = false;
+        req.serial = ++g_seatSerial;
         ped.dead = false;
         ped.killPending = false;
         ped.syncWeapon = {};
@@ -8841,6 +8920,47 @@ void NoteRemoteSeat(uint32_t pedId, uint32_t vehicleId, uint8_t seat) {
     req.seat = seat;
     req.seated = true;
     req.serial = ++g_seatSerial;
+}
+void EnsureRemoteSeated(uint32_t pedId, uint32_t vehicleId, uint8_t seat) {
+    if (pedId == 0 || pedId == 0xFFFFFFFFu || pedId == ServerWorld::LocalPlayer() ||
+        vehicleId == 0 || vehicleId == 0xFFFFFFFFu) return;
+    std::lock_guard<std::mutex> lock(g_remoteMutex);
+    auto& ped = g_remotePeds[pedId];
+    if (!PlausiblePosition(ped.x, ped.y, ped.z)) {
+        if (auto car = g_remoteCars.find(vehicleId); car != g_remoteCars.end() &&
+            PlausiblePosition(car->second.x, car->second.y, car->second.z)) {
+            ped.x = car->second.x;
+            ped.y = car->second.y;
+            ped.z = car->second.z;
+            ped.dirty = true;
+        }
+    }
+    RemoteSeatRequest& req = g_seatRequests[pedId];
+    if (!req.seated || req.vehicleId != vehicleId || req.seat != seat) {
+        req.vehicleId = vehicleId;
+        req.seat = seat;
+        req.seated = true;
+        req.serial = ++g_seatSerial;
+    }
+}
+void EnsureRemoteOnFoot(uint32_t pedId) {
+    if (pedId == 0 || pedId == 0xFFFFFFFFu || pedId == ServerWorld::LocalPlayer()) return;
+    std::lock_guard<std::mutex> lock(g_remoteMutex);
+    auto reqIt = g_seatRequests.find(pedId);
+    if (reqIt != g_seatRequests.end() && reqIt->second.seated) {
+        reqIt->second.vehicleId = kNoVehicle;
+        reqIt->second.seat = 0;
+        reqIt->second.seated = false;
+        reqIt->second.serial = ++g_seatSerial;
+        if (auto it = g_remotePeds.find(pedId); it != g_remotePeds.end()) {
+            it->second.gangDriveby = false;
+            it->second.buttons = 0;
+            it->second.fire = false;
+            it->second.syncWeapon.aim = {};
+            ++it->second.weaponRevision;
+            ++it->second.aimRevision;
+        }
+    }
 }
 void NoteRemoteUnseat(uint32_t pedId) {
     if (pedId == 0 || pedId == 0xFFFFFFFFu) return;

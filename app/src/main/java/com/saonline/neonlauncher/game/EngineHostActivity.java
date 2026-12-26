@@ -641,10 +641,10 @@ public final class EngineHostActivity extends GTASA {
         installChatTapZone();
         ImageButton settingsButton = new ImageButton(this);
         settingsButton.setImageResource(com.saonline.neonlauncher.R.drawable.ic_settings_hud);
-        settingsButton.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        settingsButton.setImageTintList(ColorStateList.valueOf(0xFFE2E8F0));
         settingsButton.setBackground(hudButtonBackground());
         settingsButton.setContentDescription(getString(R.string.settings));
-        settingsButton.setPadding(dp(8), dp(8), dp(8), dp(8));
+        settingsButton.setPadding(dp(9), dp(9), dp(9), dp(9));
         settingsButton.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         settingsButton.setOnClickListener(v -> toggleMtaPause());
         settingsButton.setElevation(dp(HUD_ELEVATION_DP));
@@ -652,17 +652,29 @@ public final class EngineHostActivity extends GTASA {
         Button chatButton = new Button(this);
         chatButton.setText(R.string.chat);
         chatButton.setAllCaps(false);
-        chatButton.setTextColor(Color.WHITE);
+        chatButton.setTextColor(0xFFF8FAFC);
+        chatButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        chatButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        chatButton.setPadding(dp(12), 0, dp(12), 0);
         chatButton.setBackground(hudButtonBackground());
         chatButton.setOnClickListener(v -> openChatInput());
         chatButton.setElevation(dp(HUD_ELEVATION_DP));
-        addContentView(chatButton, new FrameLayout.LayoutParams(dp(88), dp(40)));
+        addContentView(chatButton, new FrameLayout.LayoutParams(dp(76), dp(40)));
         settingsButtonView = settingsButton;
         chatButtonView = chatButton;
         Button voiceButton = new Button(this);
-        voiceButton.setText("Mic");
+        voiceButton.setText("");
         voiceButton.setAllCaps(false);
-        voiceButton.setTextColor(Color.WHITE);
+        voiceButton.setPadding(dp(10), 0, dp(10), 0);
+        voiceButton.setMinWidth(0);
+        voiceButton.setMinimumWidth(0);
+        android.graphics.drawable.Drawable micIcon = getDrawable(com.saonline.neonlauncher.R.drawable.ic_mic_hud);
+        if (micIcon != null) {
+            micIcon = micIcon.mutate();
+            micIcon.setTint(0xFFE2E8F0);
+            micIcon.setBounds(0, 0, dp(20), dp(20));
+            voiceButton.setCompoundDrawables(micIcon, null, null, null);
+        }
         voiceButton.setBackground(hudButtonBackground());
         voiceButton.setVisibility(View.GONE);
         voiceButton.setElevation(dp(HUD_ELEVATION_DP));
@@ -678,7 +690,7 @@ public final class EngineHostActivity extends GTASA {
             }
             return true;
         });
-        addContentView(voiceButton, new FrameLayout.LayoutParams(dp(56), dp(40)));
+        addContentView(voiceButton, new FrameLayout.LayoutParams(dp(40), dp(40)));
         voiceButtonView = voiceButton;
         installKeyList();
         GameSettingsView.applyHudSettings(this, settingsHost);
@@ -732,14 +744,23 @@ public final class EngineHostActivity extends GTASA {
     // when it opens. A tap is one key press (down, then up).
     private void installKeyList() {
         keysOpenButton = new Button(this);
-        keysOpenButton.setText(">>");
-        keysOpenButton.setTextColor(Color.WHITE);
+        keysOpenButton.setText("");
+        keysOpenButton.setPadding(dp(10), 0, dp(10), 0);
+        keysOpenButton.setMinWidth(0);
+        keysOpenButton.setMinimumWidth(0);
+        android.graphics.drawable.Drawable keysIcon = getDrawable(com.saonline.neonlauncher.R.drawable.ic_keys_hud);
+        if (keysIcon != null) {
+            keysIcon = keysIcon.mutate();
+            keysIcon.setTint(0xFFE2E8F0);
+            keysIcon.setBounds(0, 0, dp(20), dp(20));
+            keysOpenButton.setCompoundDrawables(keysIcon, null, null, null);
+        }
         keysOpenButton.setBackground(hudButtonBackground());
         keysOpenButton.setOnClickListener(v -> openKeyList());
         // Shown while connected (legacy ButtonPanel::draw returns unless GAMESTATE_CONNECTED).
         keysOpenButton.setVisibility(View.GONE);
         keysOpenButton.setElevation(dp(HUD_ELEVATION_DP));
-        addContentView(keysOpenButton, new FrameLayout.LayoutParams(dp(56), dp(40)));
+        addContentView(keysOpenButton, new FrameLayout.LayoutParams(dp(40), dp(40)));
 
         keysRow = new LinearLayout(this);
         keysRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -794,10 +815,10 @@ public final class EngineHostActivity extends GTASA {
         int anchor = buttonAnchor == HudLayout.FOLLOW_CHAT ? chatAnchor : buttonAnchor;
         int settingsWidth = dp(40);
         boolean showChatBtn = chatButtonView != null && mtaChatVisible;
-        int chatButtonWidth = showChatBtn ? dp(88) : 0;
-        int keysWidth = dp(56);
+        int chatButtonWidth = showChatBtn ? dp(76) : 0;
+        int keysWidth = dp(40);
         boolean showVoiceBtn = voiceButtonView != null && voiceEnabled;
-        int voiceWidth = showVoiceBtn ? dp(56) : 0;
+        int voiceWidth = showVoiceBtn ? dp(40) : 0;
         int rowWidth = settingsWidth + keysWidth + gap
                 + (showChatBtn ? chatButtonWidth + gap : 0)
                 + (showVoiceBtn ? voiceWidth + gap : 0);
@@ -810,14 +831,14 @@ public final class EngineHostActivity extends GTASA {
         int nextLeft = rowLeft + settingsWidth + gap;
         positionHudView(settingsButtonView, rowLeft, rowTop, settingsWidth, rowHeight);
         if (chatButtonView != null) {
-            positionHudView(chatButtonView, nextLeft, rowTop, Math.max(dp(88), chatButtonWidth), rowHeight);
+            positionHudView(chatButtonView, nextLeft, rowTop, Math.max(dp(76), chatButtonWidth), rowHeight);
             chatButtonView.setVisibility(showChatBtn && !hudRowHidden ? View.VISIBLE : View.GONE);
             if (showChatBtn) nextLeft += chatButtonWidth + gap;
         }
         int voiceLeft = nextLeft;
         int keysLeft = showVoiceBtn ? (voiceLeft + voiceWidth + gap) : voiceLeft;
         if (voiceButtonView != null) {
-            positionHudView(voiceButtonView, voiceLeft, rowTop, Math.max(dp(56), voiceWidth), rowHeight);
+            positionHudView(voiceButtonView, voiceLeft, rowTop, Math.max(dp(40), voiceWidth), rowHeight);
         }
         positionHudView(keysOpenButton, keysLeft, rowTop, keysWidth, rowHeight);
         if (chatTapZone != null) {
@@ -852,14 +873,16 @@ public final class EngineHostActivity extends GTASA {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextColor(Color.WHITE);
+        button.setTextColor(0xFFF8FAFC);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         button.setBackground(hudButtonBackground());
-        button.setMinWidth(dp(48));
-        button.setMinimumWidth(dp(48));
-        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setMinWidth(dp(42));
+        button.setMinimumWidth(dp(42));
+        button.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
-        params.rightMargin = dp(4);
+        params.rightMargin = dp(6);
         button.setLayoutParams(params);
         return button;
     }
@@ -875,9 +898,9 @@ public final class EngineHostActivity extends GTASA {
 
     private GradientDrawable voiceActiveBackground() {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xDD236044);
-        bg.setCornerRadius(dp(6));
-        bg.setStroke(dp(1), 0xFF79D69F);
+        bg.setColor(0xEB0E3B28);
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(2), 0xFF34D399);
         return bg;
     }
 
@@ -888,6 +911,9 @@ public final class EngineHostActivity extends GTASA {
             setVoiceTransmitActive(true);
             nativeKeyEvent("z", true);
             button.setBackground(voiceActiveBackground());
+            for (android.graphics.drawable.Drawable d : button.getCompoundDrawables()) {
+                if (d != null) d.setTint(0xFF34D399);
+            }
             return;
         }
         if (!voiceButtonHeld) return;
@@ -895,12 +921,15 @@ public final class EngineHostActivity extends GTASA {
         setVoiceTransmitActive(false);
         nativeKeyEvent("z", false);
         button.setBackground(hudButtonBackground());
+        for (android.graphics.drawable.Drawable d : button.getCompoundDrawables()) {
+            if (d != null) d.setTint(0xFFE2E8F0);
+        }
     }
 
     private void openKeyList() {
         if (keysRow == null || keysPanel == null) return;
         keysRow.removeAllViews();
-        Button close = keyListButton("<<");
+        Button close = keyListButton("✕");
         close.setOnClickListener(v -> closeKeyList());
         keysRow.addView(close);
         String bound = nativeBoundKeys();
@@ -1983,7 +2012,7 @@ public final class EngineHostActivity extends GTASA {
     /** Back and the cog open this panel. It does not open the GTA story pause menu. */
     private void installMtaPause() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xCC06080C);
+        root.setBackgroundColor(0xD905080C);
         root.setVisibility(View.GONE);
         root.setClickable(true);
         // A tap on the dimmed area outside the card resumes, like Back.
@@ -1994,61 +2023,96 @@ public final class EngineHostActivity extends GTASA {
         panel.setClickable(true);
         panel.setPadding(dp(24), dp(22), dp(24), dp(22));
         GradientDrawable card = new GradientDrawable();
-        card.setColor(0xF50D1017);
-        card.setCornerRadius(dp(20));
-        card.setStroke(dp(1), 0x3393C5B3);
+        card.setColor(0xF70A0F16);
+        card.setCornerRadius(dp(22));
+        card.setStroke(dp(1), 0x4534D399);
         panel.setBackground(card);
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
+
+        FrameLayout logoBadge = new FrameLayout(this);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(0x1F34D399);
+        badgeBg.setCornerRadius(dp(12));
+        badgeBg.setStroke(dp(1), 0x4034D399);
+        logoBadge.setBackground(badgeBg);
+        logoBadge.setPadding(dp(7), dp(7), dp(7), dp(7));
         android.widget.ImageView logo = new android.widget.ImageView(this);
         logo.setImageResource(com.saonline.neonlauncher.R.drawable.genesis_logo);
         logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        logoBadge.addView(logo, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        header.addView(logoBadge, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(dp(12), 0, 0, 0);
+        titles.setPadding(dp(12), 0, dp(8), 0);
         TextView title = new TextView(this);
-        title.setText(BuildConfig.LAUNCHER_TITLE);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        title.setText("PROJECT GENESIS");
+        title.setTextColor(0xFFF8FAFC);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setLetterSpacing(0.05f);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titles.addView(title);
+
+        com.saonline.neonlauncher.utils.PreferencesManager pm =
+                new com.saonline.neonlauncher.utils.PreferencesManager(this);
+        String nick = pm.getDisplayNick();
+        if (nick == null || nick.isEmpty()) nick = pm.getUsername();
         String server = getIntent().getStringExtra(GameActivity.EXTRA_SERVER_NAME);
+        String subText = (nick != null && !nick.isEmpty())
+                ? ("●  " + nick + "  ·  " + (server == null || server.isEmpty() ? "Roleplay" : server))
+                : ("●  " + (server == null || server.isEmpty() ? "სერვერზე დაკავშირებული" : server));
         TextView subtitle = new TextView(this);
-        subtitle.setText(server == null || server.isEmpty() ? getString(R.string.paused) : server);
-        subtitle.setTextColor(0xFF93C5B3);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        subtitle.setText(subText);
+        subtitle.setTextColor(0xFF9FE7C3);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titles.addView(subtitle);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView escPill = new TextView(this);
+        escPill.setText("ESC");
+        escPill.setTextColor(0xFF9FE7C3);
+        escPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        escPill.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        escPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable escBg = new GradientDrawable();
+        escBg.setColor(0x1A34D399);
+        escBg.setCornerRadius(dp(999));
+        escBg.setStroke(dp(1), 0x4034D399);
+        escPill.setBackground(escBg);
+        header.addView(escPill, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         panel.addView(header);
 
         View divider = new View(this);
-        divider.setBackgroundColor(0x2293C5B3);
+        divider.setBackgroundColor(0x2634D399);
         LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
         dividerParams.topMargin = dp(16);
         dividerParams.bottomMargin = dp(10);
         panel.addView(divider, dividerParams);
 
-        Button resumeBtn = pauseButton(R.string.resume, R.drawable.ic_play_hud, 0xFF93C5B3, 0xFF79AE9B,
-                v -> showMtaPause(false));
-        resumeBtn.setTextColor(0xFF0A0F14);
+        Button resumeBtn = pauseButton("თამაშში დაბრუნება", R.drawable.ic_play_hud,
+                0xFF34D399, 0xFF10B981, 0x00000000, v -> showMtaPause(false));
+        resumeBtn.setTextColor(0xFF04130D);
         resumeBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         for (android.graphics.drawable.Drawable d : resumeBtn.getCompoundDrawables()) {
-            if (d != null) d.setTint(0xFF0A0F14);
+            if (d != null) d.setTint(0xFF04130D);
         }
         panel.addView(resumeBtn);
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button map = pauseButton(R.string.map, 0, 0xFF1A202C, 0xFF252D3D, v -> {
-            showMtaPause(false);
-            pressMapKey();
-        });
-        Button settings = pauseButton(R.string.settings, R.drawable.ic_settings_hud, 0xFF1A202C,
-                0xFF252D3D, v -> {
+        Button map = pauseButton("რუკა", R.drawable.ic_map_hud,
+                0xFF121A24, 0xFF1C2836, 0x2E34D399, v -> {
+                    showMtaPause(false);
+                    pressMapKey();
+                });
+        Button settings = pauseButton("პარამეტრები", R.drawable.ic_settings_hud,
+                0xFF121A24, 0xFF1C2836, 0x2E34D399, v -> {
                     showMtaPause(false);
                     showSettings(true);
                 });
@@ -2060,10 +2124,20 @@ public final class EngineHostActivity extends GTASA {
         row.addView(map, half);
         row.addView(settings, half2);
         panel.addView(row);
-        panel.addView(pauseButton(R.string.disconnect, 0, 0xFF5A1F24, 0xFF7A2A31, v -> finish()));
+
+        Button disconnectBtn = pauseButton("სერვერიდან გასვლა", R.drawable.ic_exit_hud,
+                0x26EF4444, 0x45EF4444, 0x66F87171, v -> finish());
+        disconnectBtn.setTextColor(0xFFFCA5A5);
+        for (android.graphics.drawable.Drawable d : disconnectBtn.getCompoundDrawables()) {
+            if (d != null) d.setTint(0xFFFCA5A5);
+        }
+        LinearLayout.LayoutParams discParams = (LinearLayout.LayoutParams) disconnectBtn.getLayoutParams();
+        discParams.topMargin = dp(12);
+        disconnectBtn.setLayoutParams(discParams);
+        panel.addView(disconnectBtn);
 
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
-                dp(380), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+                dp(400), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         root.addView(panel, panelParams);
         addContentView(root, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -2079,7 +2153,7 @@ public final class EngineHostActivity extends GTASA {
         int hostW = hudHost != null && hudHost.getWidth() > 0
                 ? hudHost.getWidth() : getResources().getDisplayMetrics().widthPixels;
         int availW = Math.max(dp(200), hostW - 2 * pad - cutoutLeft - cutoutRight);
-        int desiredW = Math.min(dp(380), availW);
+        int desiredW = Math.min(dp(400), availW);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mtaPauseCard.getLayoutParams();
         if (lp.width != desiredW) {
             lp.width = desiredW;
@@ -2087,19 +2161,21 @@ public final class EngineHostActivity extends GTASA {
         }
     }
 
-    private Button pauseButton(int label, int icon, int color, int pressed, View.OnClickListener listener) {
+    private Button pauseButton(String label, int icon, int color, int pressed, int strokeColor,
+                               View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        button.setBackground(roundedStates(color, pressed, dp(12)));
+        button.setTextColor(0xFFF8FAFC);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        button.setBackground(roundedStatesBordered(color, pressed, dp(14), strokeColor != 0 ? dp(1) : 0, strokeColor));
         if (icon != 0) {
             android.graphics.drawable.Drawable drawable = getDrawable(icon);
             if (drawable != null) {
                 drawable = drawable.mutate();
-                drawable.setTint(Color.WHITE);
-                drawable.setBounds(0, 0, dp(20), dp(20));
+                drawable.setTint(0xFF9FE7C3);
+                drawable.setBounds(0, 0, dp(18), dp(18));
                 button.setCompoundDrawables(drawable, null, null, null);
                 button.setCompoundDrawablePadding(dp(8));
             }
@@ -2112,22 +2188,39 @@ public final class EngineHostActivity extends GTASA {
         return button;
     }
 
-    private static StateListDrawable roundedStates(int color, int pressed, int radius) {
+    private static StateListDrawable roundedStatesBordered(int color, int pressed, int radius, int strokePx, int strokeColor) {
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(color);
         normal.setCornerRadius(radius);
+        if (strokePx > 0) normal.setStroke(strokePx, strokeColor);
         GradientDrawable down = new GradientDrawable();
         down.setColor(pressed);
         down.setCornerRadius(radius);
+        if (strokePx > 0) down.setStroke(strokePx, strokeColor);
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[] {android.R.attr.state_pressed}, down);
         states.addState(new int[] {}, normal);
         return states;
     }
 
-    /** Background of the on-screen HUD buttons (cog, Chat, key list). */
+    private static StateListDrawable roundedStates(int color, int pressed, int radius) {
+        return roundedStatesBordered(color, pressed, radius, 0, 0);
+    }
+
+    /** Background of the on-screen HUD buttons (cog, Chat, Mic, key list). */
     private StateListDrawable hudButtonBackground() {
-        return roundedStates(0xCC101820, 0xEE2A3646, dp(8));
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(0xC2080D14);
+        normal.setCornerRadius(dp(20));
+        normal.setStroke(dp(1), 0x4034D399);
+        GradientDrawable down = new GradientDrawable();
+        down.setColor(0xEB11241D);
+        down.setCornerRadius(dp(20));
+        down.setStroke(dp(1), 0x9934D399);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_pressed}, down);
+        states.addState(new int[] {}, normal);
+        return states;
     }
 
     // Desktop F11 (CKeyBinds.cpp:238): the key goes to the script binds, and the player map toggles

@@ -1,4 +1,7 @@
 #include "ControlToggles.h"
+#include "EngineAssets.h"
+#include "LuaMarkerApi.h"
+#include "LuaBlipApi.h"
 #include "CorePackets.h"
 #include "EngineRenderer.h"
 #include "LuaApiExtra.h"
@@ -114,13 +117,34 @@ std::unordered_map<uint32_t, uint16_t> g_playerPings;
 // Radar blip handles of a session that ended (ResetSession). CRadar is only touched on the game thread, so Tick
 // clears them. Guarded by g_lock.
 std::vector<int> g_staleBlips;
+std::atomic<bool> g_resetWorldMarkersAndBlips{false};
 
 #ifdef __ANDROID__
 using Vec3 = struct { float x, y, z; };
 using SetBlipFn = int (*)(int, Vec3, unsigned, int, char*);
 using ClearBlipFn = void (*)(int);
+using SetBlipSpriteFn = void (*)(int, int);
+using ChangeBlipColourFn = void (*)(int, unsigned);
+using ChangeBlipScaleFn = void (*)(int, int);
+using Place3dMarkerFn = void* (*)(uint64_t, uint16_t, Vec3&, float, uint8_t, uint8_t, uint8_t, uint8_t,
+                                  uint16_t, float, int16_t, float, float, float, bool);
+using PlaceCheckpointFn = void* (*)(uint32_t, uint16_t, Vec3&, Vec3&, float, uint8_t, uint8_t, uint8_t, uint8_t,
+                                    uint16_t, float, int16_t);
+using DeleteCheckpointFn = void (*)(uint32_t, uint16_t);
+using RegisterCoronaFn = void (*)(uint64_t, void*, uint8_t, uint8_t, uint8_t, uint8_t, const Vec3&,
+                                  float, float, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
+                                  float, bool, float, bool, float, bool, bool);
+
 SetBlipFn g_setBlip = nullptr;
 ClearBlipFn g_clearBlip = nullptr;
+SetBlipSpriteFn g_setBlipSprite = nullptr;
+ChangeBlipColourFn g_changeBlipColour = nullptr;
+ChangeBlipScaleFn g_changeBlipScale = nullptr;
+uint8_t* g_radarTrace = nullptr;
+Place3dMarkerFn g_place3dMarker = nullptr;
+PlaceCheckpointFn g_placeCheckpoint = nullptr;
+DeleteCheckpointFn g_deleteCheckpoint = nullptr;
+RegisterCoronaFn g_registerCorona = nullptr;
 bool g_blipTried = false;
 
 void ResolveBlips() {
@@ -130,7 +154,18 @@ void ResolveBlips() {
     if (!handle) return;
     g_setBlip = reinterpret_cast<SetBlipFn>(dlsym(handle, "_ZN6CRadar12SetCoordBlipE9eBlipType7CVectorj12eBlipDisplayPc"));
     g_clearBlip = reinterpret_cast<ClearBlipFn>(dlsym(handle, "_ZN6CRadar9ClearBlipEi"));
-    SW_LOGI("Radar blip symbols set=%p clear=%p", reinterpret_cast<void*>(g_setBlip), reinterpret_cast<void*>(g_clearBlip));
+    g_setBlipSprite = reinterpret_cast<SetBlipSpriteFn>(dlsym(handle, "_ZN6CRadar13SetBlipSpriteEii"));
+    g_changeBlipColour = reinterpret_cast<ChangeBlipColourFn>(dlsym(handle, "_ZN6CRadar16ChangeBlipColourEij"));
+    g_changeBlipScale = reinterpret_cast<ChangeBlipScaleFn>(dlsym(handle, "_ZN6CRadar15ChangeBlipScaleEii"));
+    g_radarTrace = static_cast<uint8_t*>(dlsym(handle, "_ZN6CRadar13ms_RadarTraceE"));
+    g_place3dMarker = reinterpret_cast<Place3dMarkerFn>(dlsym(handle, "_ZN10C3dMarkers11PlaceMarkerEytR7CVectorfhhhhtfsfffb"));
+    g_placeCheckpoint = reinterpret_cast<PlaceCheckpointFn>(dlsym(handle, "_ZN12CCheckpoints11PlaceMarkerEjtR7CVectorS1_fhhhhtfs"));
+    g_deleteCheckpoint = reinterpret_cast<DeleteCheckpointFn>(dlsym(handle, "_ZN12CCheckpoints8DeleteCPEjt"));
+    g_registerCorona = reinterpret_cast<RegisterCoronaFn>(dlsym(handle, "_ZN8CCoronas14RegisterCoronaEyP7CEntityhhhhRK7CVectorffhhhhhfbfbfbb"));
+    SW_LOGI("World markers & radar symbols: blip=%p sprite=%p 3d=%p cp=%p corona=%p",
+            reinterpret_cast<void*>(g_setBlip), reinterpret_cast<void*>(g_setBlipSprite),
+            reinterpret_cast<void*>(g_place3dMarker), reinterpret_cast<void*>(g_placeCheckpoint),
+            reinterpret_cast<void*>(g_registerCorona));
 }
 #endif
 
@@ -164,6 +199,7 @@ void ResolveBlips() {
 }
 
 [[maybe_unused]] bool VehicleHasDoors(int model) {
+    model = Script::EffectiveVehicleModel(model);
     if (model < 400 || model > 611) return false;
     static const int noDamage[] = {
         430, 446, 448, 449, 452, 453, 454, 461, 462, 463, 468, 472, 473, 481, 484,
@@ -360,6 +396,7 @@ void ResetSession() {
     g_localDimension = 0;
     g_localInterior = 0;
     g_maxPlayers = 0;
+    g_resetWorldMarkersAndBlips.store(true);
     SetSyncIntervals(SyncIntervals{});
     // Hosted, observer, and player ped state is keyed by ElementID, which the new session reuses.
     // Clear the full maps so ids absent from g_visuals (including remote players) do not leak across reconnects.
@@ -1292,7 +1329,7 @@ void CopyElementsByType(const char* typeName, std::vector<uint32_t>& out) {
 }
 
 void NotePlayerSkin(uint32_t id, int model) {
-    if (id == 0 || id == 0xFFFFFFFFu || model < 0 || model > 312) return;
+    if (id == 0 || id == 0xFFFFFFFFu || model < 0 || (model > 312 && !Script::IsCustomPedModel(static_cast<uint32_t>(model)))) return;
     std::lock_guard<std::mutex> lock(g_lock);
     auto& stored = g_visuals[id];
     stored.kind = 1;
@@ -2048,6 +2085,8 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
     std::vector<uint32_t> joined;
     struct PlayerSeat { uint32_t player, vehicle; uint8_t index; };
     std::vector<PlayerSeat> seats;
+    struct PlayerOnFootPose { uint32_t player; float x, y, z, heading; };
+    std::vector<PlayerOnFootPose> onFootPoses;
     std::vector<std::pair<uint32_t, Game::PedRpcOp>> weapons;
     struct PlayerListApply {
         uint32_t id = 0;
@@ -2134,6 +2173,7 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
             g_visuals[id].y = y;
             g_visuals[id].z = z;
             g_visuals[id].heading = heading;
+            if (id != g_local) onFootPoses.push_back({id, x, y, z, heading});
         }
         uint32_t dimension = 0, alpha = 0;
         uint8_t style = 0, interior = 0;
@@ -2200,6 +2240,11 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
         applies.push_back(std::move(apply));
     }
     lock.unlock();
+    for (const auto& pose : onFootPoses) {
+        RemoteVehicle::ClearOccupant(pose.player);
+        Game::EnsureRemoteOnFoot(pose.player);
+        Game::NoteRemotePed(pose.player, pose.x, pose.y, pose.z, pose.heading);
+    }
     for (const auto& entry : seats) {
         RemoteVehicle::SetOccupant(entry.player, entry.vehicle, entry.index);
         Game::NoteRemoteSeat(entry.player, entry.vehicle, entry.index);
@@ -2294,17 +2339,79 @@ void Tick(float playerX, float playerY, float playerZ) {
     PublishServerObjects();
 #ifdef __ANDROID__
     ResolveBlips();
-    if (!g_setBlip) return;
-    std::lock_guard<std::mutex> lock(g_lock);
-    if (g_clearBlip) {
-        for (int handle : g_staleBlips) g_clearBlip(handle);
-    }
-    g_staleBlips.clear();
-    for (auto& [id, visual] : g_visuals) {
-        if (visual.kind != 5 && visual.kind != 4) continue;
-        float x = visual.x, y = visual.y, z = visual.z;
-        if (visual.attached != 0xFFFFFFFFu) {
-            // CClientRadarMarker.cpp:60-62: attached blip tracks target position + attached offset.
+
+    struct MarkerDrawCandidate {
+        uint64_t key = 0;
+        uint32_t rawId = 0;
+        int kind = 2; // 0=Checkpoint, 1=Ring, 2=Cylinder, 3=Arrow, 4=Corona
+        float x = 0.f, y = 0.f, z = 0.f, size = 1.f;
+        int r = 255, g = 255, b = 255, a = 255;
+        bool ignoreAlpha = false;
+        int icon = 0;
+        bool hasTarget = false;
+        float targetX = 0.f, targetY = 0.f, targetZ = 0.f;
+        bool reflection = false;
+        float distSq = 0.f;
+    };
+
+    struct BlipDrawCandidate {
+        uint64_t key = 0;
+        float x = 0.f, y = 0.f, z = 0.f;
+        int icon = 0;
+        int size = 2;
+        int r = 255, g = 0, b = 0, a = 255;
+        int ordering = 0;
+        float distSq = 0.f;
+    };
+
+    struct LiveRadarEntry {
+        int handle = 0;
+        int icon = -1;
+        int size = -1;
+        unsigned rgba = 0;
+    };
+
+    // Game-thread owned active state for native checkpoints and CRadar blips.
+    static std::unordered_map<uint32_t, uint16_t> s_liveCheckpoints;
+    static std::unordered_map<uint64_t, LiveRadarEntry> s_liveBlips;
+
+    const uint16_t localDim = g_localDimension.load();
+    const uint8_t localInt = g_localInterior.load();
+
+    std::vector<MarkerDrawCandidate> markers3d;
+    std::vector<MarkerDrawCandidate> checkpoints;
+    std::vector<MarkerDrawCandidate> coronas;
+    std::vector<BlipDrawCandidate> blips;
+
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (g_clearBlip) {
+            for (int handle : g_staleBlips) g_clearBlip(handle);
+        }
+        g_staleBlips.clear();
+
+        if (g_resetWorldMarkersAndBlips.exchange(false)) {
+            if (g_clearBlip) {
+                for (const auto& [key, live] : s_liveBlips) {
+                    (void)key;
+                    if (live.handle != 0) g_clearBlip(live.handle);
+                }
+            }
+            s_liveBlips.clear();
+            if (g_deleteCheckpoint) {
+                for (const auto& [cpId, cpType] : s_liveCheckpoints) {
+                    g_deleteCheckpoint(cpId, cpType);
+                }
+            }
+            s_liveCheckpoints.clear();
+        }
+
+        auto resolveServerAttachedPos = [&](uint32_t id, const Visual& visual, float& x, float& y, float& z, uint16_t& dim) {
+            x = visual.x;
+            y = visual.y;
+            z = visual.z;
+            dim = visual.dimension;
+            if (visual.attached == 0xFFFFFFFFu) return true;
             float offX = 0.f, offY = 0.f, offZ = 0.f;
             if (auto att = g_attachments.find(id); att != g_attachments.end()) {
                 offX = att->second.position[0];
@@ -2315,25 +2422,324 @@ void Tick(float playerX, float playerY, float playerZ) {
                 x = playerX + offX;
                 y = playerY + offY;
                 z = playerZ + offZ;
-            } else if (auto parent = g_visuals.find(visual.attached); parent != g_visuals.end()) {
-                x = parent->second.x + offX;
-                y = parent->second.y + offY;
-                z = parent->second.z + offZ;
+                dim = localDim;
+                return true;
+            }
+            if (auto parent = g_visuals.find(visual.attached); parent != g_visuals.end()) {
+                float px = parent->second.x, py = parent->second.y, pz = parent->second.z;
+                Game::CopyRemotePose(visual.attached, px, py, pz);
+                x = px + offX;
+                y = py + offY;
+                z = pz + offZ;
+                dim = parent->second.dimension;
+                return true;
+            }
+            return false;
+        };
+
+        for (const auto& [id, visual] : g_visuals) {
+            if (visual.kind == 4) {
+                float x = 0.f, y = 0.f, z = 0.f;
+                uint16_t dim = visual.dimension;
+                if (!resolveServerAttachedPos(id, visual, x, y, z, dim)) continue;
+                if (dim != localDim || visual.interior != localInt) continue;
+                if (visual.size <= 0.01f) continue;
+                const float dx = x - playerX, dy = y - playerY, dz = z - playerZ;
+                const float distSq = dx * dx + dy * dy + dz * dz;
+                if (distSq > 260.f * 260.f) continue;
+
+                MarkerDrawCandidate m;
+                m.key = static_cast<uint64_t>(id);
+                m.rawId = id;
+                m.kind = std::clamp(visual.markerType, 0, 4);
+                m.x = x;
+                m.y = y;
+                m.z = z;
+                m.size = visual.size;
+                m.r = std::clamp(visual.r, 0, 255);
+                m.g = std::clamp(visual.g, 0, 255);
+                m.b = std::clamp(visual.b, 0, 255);
+                m.a = std::clamp(visual.a, 0, 255);
+                m.ignoreAlpha = visual.markerIgnoreAlpha;
+                m.icon = std::clamp(visual.icon, 0, 2);
+                m.hasTarget = visual.markerHasTarget;
+                m.targetX = visual.markerTargetX;
+                m.targetY = visual.markerTargetY;
+                m.targetZ = visual.markerTargetZ;
+                m.distSq = distSq;
+                if (m.kind == 0 || m.kind == 1) checkpoints.push_back(m);
+                else if (m.kind == 4) coronas.push_back(m);
+                else markers3d.push_back(m);
+            } else if (visual.kind == 5) {
+                float x = 0.f, y = 0.f, z = 0.f;
+                uint16_t dim = visual.dimension;
+                if (!resolveServerAttachedPos(id, visual, x, y, z, dim)) continue;
+                if (dim != localDim || visual.a <= 0) continue;
+                const float dx = x - playerX, dy = y - playerY;
+                const float distSq = dx * dx + dy * dy;
+                const float maxDist = static_cast<float>(visual.blipVisibleDistance);
+                if (distSq > maxDist * maxDist) continue;
+
+                BlipDrawCandidate b;
+                b.key = static_cast<uint64_t>(id);
+                b.x = x;
+                b.y = y;
+                b.z = z;
+                b.icon = std::clamp(visual.icon, 0, 63);
+                b.size = std::clamp(static_cast<int>(visual.size), 1, 25);
+                b.r = std::clamp(visual.r, 0, 255);
+                b.g = std::clamp(visual.g, 0, 255);
+                b.b = std::clamp(visual.b, 0, 255);
+                b.a = std::clamp(visual.a, 0, 255);
+                b.ordering = visual.blipOrdering;
+                b.distSq = distSq;
+                blips.push_back(b);
+            }
+        }
+    }
+
+    // Merge client-created markers (createMarker in Lua).
+    std::vector<Script::ClientMarkerSnapshot> clientMarkers;
+    Script::CopyPublishedClientMarkers(clientMarkers);
+    for (const auto& cm : clientMarkers) {
+        if (cm.dimension != localDim || cm.interior != localInt) continue;
+        if (cm.size <= 0.01f) continue;
+        const float dx = cm.x - playerX, dy = cm.y - playerY, dz = cm.z - playerZ;
+        const float distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > 260.f * 260.f) continue;
+
+        MarkerDrawCandidate m;
+        m.key = (1ULL << 31) | static_cast<uint64_t>(cm.id);
+        m.rawId = (1u << 31) | (cm.id & 0x7FFFFFFFu);
+        m.kind = std::clamp(cm.kind, 0, 4);
+        m.x = cm.x;
+        m.y = cm.y;
+        m.z = cm.z;
+        m.size = cm.size;
+        m.r = std::clamp(cm.r, 0, 255);
+        m.g = std::clamp(cm.g, 0, 255);
+        m.b = std::clamp(cm.b, 0, 255);
+        m.a = std::clamp(cm.a, 0, 255);
+        m.ignoreAlpha = cm.ignoreAlpha;
+        m.icon = std::clamp(cm.icon, 0, 2);
+        m.hasTarget = cm.hasTarget;
+        m.targetX = cm.targetX;
+        m.targetY = cm.targetY;
+        m.targetZ = cm.targetZ;
+        m.reflection = cm.reflection;
+        m.distSq = distSq;
+        if (m.kind == 0 || m.kind == 1) checkpoints.push_back(m);
+        else if (m.kind == 4) coronas.push_back(m);
+        else markers3d.push_back(m);
+    }
+
+    // Merge client-created blips (createBlip / createBlipAttachedTo in Lua).
+    std::vector<Script::ClientBlipSnapshot> clientBlips;
+    Script::CopyPublishedClientBlips(clientBlips);
+    for (const auto& cb : clientBlips) {
+        if (cb.dimension != localDim || cb.a <= 0) continue;
+        float x = cb.x, y = cb.y, z = cb.z;
+        if (cb.attached != 0) {
+            if (cb.attached == g_local.load()) {
+                x = playerX;
+                y = playerY;
+                z = playerZ;
+            } else {
+                Game::CopyRemotePose(cb.attached, x, y, z);
             }
         }
         const float dx = x - playerX, dy = y - playerY;
-        const bool near = dx * dx + dy * dy < 350.f * 350.f;
-        if (!near && visual.blipLive && g_clearBlip) {
-            g_clearBlip(visual.blipHandle);
-            visual.blipLive = false;
+        const float distSq = dx * dx + dy * dy;
+        const float maxDist = static_cast<float>(cb.visibleDistance);
+        if (distSq > maxDist * maxDist) continue;
+
+        BlipDrawCandidate b;
+        b.key = (1ULL << 32) | static_cast<uint64_t>(cb.id);
+        b.x = x;
+        b.y = y;
+        b.z = z;
+        b.icon = std::clamp(cb.icon, 0, 63);
+        b.size = std::clamp(cb.size, 1, 25);
+        b.r = std::clamp(cb.r, 0, 255);
+        b.g = std::clamp(cb.g, 0, 255);
+        b.b = std::clamp(cb.b, 0, 255);
+        b.a = std::clamp(cb.a, 0, 255);
+        b.ordering = cb.ordering;
+        b.distSq = distSq;
+        blips.push_back(b);
+    }
+
+    // 1. Render 3D markers (cylinder = MARKER3D_CYLINDER2 (1), arrow = MARKER3D_ARROW (0)).
+    if (g_place3dMarker && !markers3d.empty()) {
+        std::sort(markers3d.begin(), markers3d.end(),
+                  [](const MarkerDrawCandidate& a, const MarkerDrawCandidate& b) { return a.distSq < b.distSq; });
+        const size_t limit = std::min<size_t>(markers3d.size(), 28u);
+        for (size_t i = 0; i < limit; ++i) {
+            const auto& m = markers3d[i];
+            const int alpha = (!m.ignoreAlpha && m.kind == 3) ? 255 : m.a;
+            if (alpha <= 0) continue;
+            const uint16_t gtaType = (m.kind == 2) ? 1u : 0u;
+            const uint32_t styleSig = (static_cast<uint32_t>(gtaType) << 28) ^
+                                      (static_cast<uint32_t>(m.r) << 20) ^
+                                      (static_cast<uint32_t>(m.g) << 12) ^
+                                      (static_cast<uint32_t>(m.b) << 4) ^
+                                      static_cast<uint32_t>(alpha) ^
+                                      (static_cast<uint32_t>(m.size * 50.f) * 2654435761u);
+            const uint64_t markerId = (static_cast<uint64_t>(styleSig) << 32) | (m.key & 0xFFFFFFFFULL);
+            Vec3 pos{m.x, m.y, m.z};
+            g_place3dMarker(markerId, gtaType, pos, m.size,
+                            static_cast<uint8_t>(m.r), static_cast<uint8_t>(m.g),
+                            static_cast<uint8_t>(m.b), static_cast<uint8_t>(alpha),
+                            1024u, 0.2f, 0, 0.f, 0.f, 0.f, false);
         }
-        if (!near || visual.blipLive) continue;
-        char name[16] = "wrpg";
-        const unsigned color = (static_cast<unsigned>(visual.a) << 24) | (static_cast<unsigned>(visual.r) << 16) |
-                               (static_cast<unsigned>(visual.g) << 8) | static_cast<unsigned>(visual.b);
-        visual.blipHandle = g_setBlip(4, Vec3{x, y, z}, color, 2, name);
-        visual.blipLive = visual.blipHandle != 0;
-        (void)id;
+    }
+
+    // 2. Render Checkpoints & Rings (CCheckpoints::PlaceMarker / DeleteCP).
+    if (g_placeCheckpoint) {
+        std::sort(checkpoints.begin(), checkpoints.end(),
+                  [](const MarkerDrawCandidate& a, const MarkerDrawCandidate& b) { return a.distSq < b.distSq; });
+        const size_t limit = std::min<size_t>(checkpoints.size(), 24u);
+        std::unordered_map<uint32_t, uint16_t> wantedCheckpoints;
+        wantedCheckpoints.reserve(limit);
+        for (size_t i = 0; i < limit; ++i) {
+            const auto& m = checkpoints[i];
+            const int alpha = (!m.ignoreAlpha && m.kind == 0) ? 128 : m.a;
+            if (alpha <= 0) continue;
+            uint16_t cpType = 2u; // CHECKPOINT_EMPTYTUBE
+            if (m.kind == 1) cpType = 3u; // CHECKPOINT_TORUS ("ring")
+            else if (m.icon == 1) cpType = 0u; // CHECKPOINT_TUBE ("arrow")
+            else if (m.icon == 2) cpType = 1u; // CHECKPOINT_ENDTUBE ("finish")
+            const uint32_t cpId = 0x1000u + (m.rawId == 0 ? 1u : m.rawId);
+            wantedCheckpoints[cpId] = cpType;
+        }
+        for (auto it = s_liveCheckpoints.begin(); it != s_liveCheckpoints.end();) {
+            const auto w = wantedCheckpoints.find(it->first);
+            if (w == wantedCheckpoints.end() || w->second != it->second) {
+                if (g_deleteCheckpoint) g_deleteCheckpoint(it->first, it->second);
+                it = s_liveCheckpoints.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (size_t i = 0; i < limit; ++i) {
+            const auto& m = checkpoints[i];
+            const int alpha = (!m.ignoreAlpha && m.kind == 0) ? 128 : m.a;
+            if (alpha <= 0) continue;
+            const uint32_t cpId = 0x1000u + (m.rawId == 0 ? 1u : m.rawId);
+            const uint16_t cpType = wantedCheckpoints[cpId];
+            Vec3 pos{m.x, m.y, m.z};
+            Vec3 dir{1.f, 0.f, 0.f};
+            if (m.hasTarget) {
+                const float tx = m.targetX - m.x, ty = m.targetY - m.y, tz = m.targetZ - m.z;
+                const float len = std::sqrt(tx * tx + ty * ty + tz * tz);
+                if (len > 0.001f) dir = Vec3{tx / len, ty / len, tz / len};
+            }
+            g_placeCheckpoint(cpId, cpType, pos, dir, m.size,
+                              static_cast<uint8_t>(m.r), static_cast<uint8_t>(m.g),
+                              static_cast<uint8_t>(m.b), static_cast<uint8_t>(alpha),
+                              1024u, 0.2f, 0);
+            s_liveCheckpoints[cpId] = cpType;
+        }
+    }
+
+    // 3. Render Coronas (CCoronas::RegisterCorona).
+    if (g_registerCorona && !coronas.empty()) {
+        std::sort(coronas.begin(), coronas.end(),
+                  [](const MarkerDrawCandidate& a, const MarkerDrawCandidate& b) { return a.distSq < b.distSq; });
+        const size_t limit = std::min<size_t>(coronas.size(), 48u);
+        for (size_t i = 0; i < limit; ++i) {
+            const auto& m = coronas[i];
+            if (m.a <= 0) continue;
+            const Vec3 pos{m.x, m.y, m.z};
+            const uint64_t coronaId = 0xC0A00000ULL | (m.key & 0xFFFFFFFFULL);
+            g_registerCorona(coronaId, nullptr,
+                             static_cast<uint8_t>(m.r), static_cast<uint8_t>(m.g),
+                             static_cast<uint8_t>(m.b), static_cast<uint8_t>(m.a),
+                             pos, m.size, 220.f, 0u, 0u,
+                             static_cast<uint8_t>(m.reflection ? 1u : 0u), 0u, 0u,
+                             0.f, false, 0.8f, false, 15.f, false, false);
+        }
+    }
+
+    // 4. Sync Radar Blips (CRadar).
+    if (g_setBlip) {
+        std::sort(blips.begin(), blips.end(), [](const BlipDrawCandidate& a, const BlipDrawCandidate& b) {
+            if (a.distSq != b.distSq) return a.distSq < b.distSq;
+            return a.ordering < b.ordering;
+        });
+        if (blips.size() > 64u) blips.resize(64u);
+        // Sort chosen blips by ordering so higher-ordering blips allocate higher slots.
+        std::stable_sort(blips.begin(), blips.end(), [](const BlipDrawCandidate& a, const BlipDrawCandidate& b) {
+            return a.ordering < b.ordering;
+        });
+
+        std::unordered_map<uint64_t, const BlipDrawCandidate*> activeSet;
+        activeSet.reserve(blips.size());
+        for (const auto& b : blips) activeSet[b.key] = &b;
+
+        for (auto it = s_liveBlips.begin(); it != s_liveBlips.end();) {
+            if (activeSet.find(it->first) == activeSet.end()) {
+                if (g_clearBlip && it->second.handle != 0) g_clearBlip(it->second.handle);
+                it = s_liveBlips.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        for (const auto& b : blips) {
+            int rr = b.r, gg = b.g, bb = b.b;
+            if (rr == 0 && gg == 0 && bb == 0) { rr = 1; gg = 1; bb = 1; }
+            const unsigned rgba = (static_cast<unsigned>(rr) << 24u) |
+                                  (static_cast<unsigned>(gg) << 16u) |
+                                  (static_cast<unsigned>(bb) << 8u) |
+                                  static_cast<unsigned>(b.a);
+            auto liveIt = s_liveBlips.find(b.key);
+            if (liveIt != s_liveBlips.end() && g_radarTrace) {
+                const unsigned idx = static_cast<unsigned>(liveIt->second.handle) & 0xFFFFu;
+                const uint16_t counter = static_cast<uint16_t>(static_cast<unsigned>(liveIt->second.handle) >> 16u);
+                if (idx >= 250u || *reinterpret_cast<const uint16_t*>(g_radarTrace + idx * 0x30u + 0x14u) != counter) {
+                    s_liveBlips.erase(liveIt);
+                    liveIt = s_liveBlips.end();
+                }
+            }
+            if (liveIt == s_liveBlips.end()) {
+                char name[16] = "wrpg";
+                const int handle = g_setBlip(4, Vec3{b.x, b.y, b.z}, rgba, 2, name);
+                if (handle == 0 || handle == -1) continue;
+                LiveRadarEntry entry;
+                entry.handle = handle;
+                entry.icon = b.icon;
+                entry.size = b.size;
+                entry.rgba = rgba;
+                if (g_setBlipSprite && b.icon > 0) g_setBlipSprite(handle, b.icon);
+                if (g_changeBlipColour && b.icon == 0) g_changeBlipColour(handle, rgba);
+                if (g_changeBlipScale) g_changeBlipScale(handle, b.size);
+                s_liveBlips[b.key] = entry;
+            } else {
+                LiveRadarEntry& entry = liveIt->second;
+                if (g_radarTrace) {
+                    const unsigned idx = static_cast<unsigned>(entry.handle) & 0xFFFFu;
+                    if (idx < 250u) {
+                        auto* tracePos = reinterpret_cast<float*>(g_radarTrace + idx * 0x30u + 0x08u);
+                        tracePos[0] = b.x;
+                        tracePos[1] = b.y;
+                        tracePos[2] = b.z;
+                    }
+                }
+                if (entry.icon != b.icon && g_setBlipSprite) {
+                    g_setBlipSprite(entry.handle, b.icon);
+                    entry.icon = b.icon;
+                }
+                if (b.icon == 0 && entry.rgba != rgba && g_changeBlipColour) {
+                    g_changeBlipColour(entry.handle, rgba);
+                    entry.rgba = rgba;
+                }
+                if (entry.size != b.size && g_changeBlipScale) {
+                    g_changeBlipScale(entry.handle, b.size);
+                    entry.size = b.size;
+                }
+            }
+        }
     }
 #else
     (void)playerX; (void)playerY; (void)playerZ;
@@ -2386,6 +2792,16 @@ std::string MapSnapshot(float playerX, float playerY, float playerHeading) {
         out += line;
         ++drawn;
         (void)id;
+    }
+    const uint16_t localDim = g_localDimension.load();
+    std::vector<Script::ClientBlipSnapshot> clientBlips;
+    Script::CopyPublishedClientBlips(clientBlips);
+    for (const auto& cb : clientBlips) {
+        if (drawn > 260) break;
+        if (cb.dimension != localDim || cb.a <= 0) continue;
+        std::snprintf(line, sizeof(line), "B %.1f %.1f %d %d %d %d\n", cb.x, cb.y, cb.r, cb.g, cb.b, cb.icon);
+        out += line;
+        ++drawn;
     }
     return out;
 }

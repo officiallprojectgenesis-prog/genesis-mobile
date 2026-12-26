@@ -61,8 +61,8 @@ android {
         minSdk = 26
         targetSdk = 34
         val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionCode = ciBuildNumber + 10
-        versionName = "1.0.$ciBuildNumber"
+        versionCode = ciBuildNumber + 100
+        versionName = "2.0.$ciBuildNumber"
 
         resValue("string", "app_name", launcherTitle)
 

@@ -1978,6 +1978,10 @@ static int l_getElementType(lua_State* L) {
         lua_pushstring(L, "ped");
         return 1;
     }
+    if (BrowserAlive(id)) {
+        lua_pushstring(L, "webbrowser");
+        return 1;
+    }
     if (SoundElementAlive(id)) {
         lua_pushstring(L, "sound");
         return 1;
@@ -2074,6 +2078,10 @@ static bool CopyUnattachedElementTransform(uint32_t id, float pos[3], float rotD
             rotDeg[2] = vis->heading * kRadToDeg;
         }
     };
+    if (Game::CopyScriptPedPose(id, pos[0], pos[1], pos[2])) {
+        fillRotationDeg(nullptr);
+        return true;
+    }
     ServerWorld::ActorSpawn vis;
     const bool hasVisual = ServerWorld::CopyVisual(id, vis);
     if (Game::CopyRemotePose(id, pos[0], pos[1], pos[2])) {
@@ -2120,7 +2128,9 @@ static int l_getElementPosition(lua_State* L) {
         x = car.x;
         y = car.y;
         z = car.z;
-    } else if (!Game::CopyRemotePose(id, x, y, z) && !ServerWorld::ElementPose(id, x, y, z)) {
+    } else if (!Game::CopyScriptPedPose(id, x, y, z) &&
+               !Game::CopyRemotePose(id, x, y, z) &&
+               !ServerWorld::ElementPose(id, x, y, z)) {
         lua_pushnil(L);
         return 1;
     }
@@ -3866,6 +3876,13 @@ std::string LuaVMStub::pumpDx(bool renderFrame) {
     }
     g_dx.timers.erase(std::remove_if(g_dx.timers.begin(), g_dx.timers.end(),
         [](const DxRuntime::Timer& timer) { return timer.times == 0; }), g_dx.timers.end());
+    {
+        static unsigned clientMarkerBlipTick = 0;
+        if ((++clientMarkerBlipTick % 10u) == 0u) {
+            PublishClientMarkersFromVm();
+            PublishClientBlipsFromVm(pImpl_->L);
+        }
+    }
     diagPump.lap(1);
     std::vector<UiInput> inputs;
     {

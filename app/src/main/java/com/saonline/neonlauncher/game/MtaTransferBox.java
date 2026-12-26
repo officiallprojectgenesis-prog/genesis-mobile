@@ -30,16 +30,15 @@ public final class MtaTransferBox extends View {
     private static final float Y_START = 20f * SCALE;
     private static final float SPACER = 11f * SCALE;
     private static final float PADDING = 80f * SCALE;
-    private static final float ALPHA = 0.7f;
+    private static final float ALPHA = 0.94f;
     private static final int ICON_COUNT = 10;
     private static final long ICON_MILLIS = 50L;
 
-    // Default skin: TitleBarBackground (8,8,19), TitleBarTop highlight (43,43,65), TitleBarBorder (33,33,53),
-    // ProgressBarLitSegment (235,235,240). ProgressBarDimSegment is transparent.
-    private static final int COLOR_WINDOW = 0xFF080813;
-    private static final int COLOR_HIGHLIGHT = 0xFF2B2B41;
-    private static final int COLOR_BORDER = 0xFF212135;
-    private static final int COLOR_LIT = 0xFFEBEBF0;
+    // Project Genesis glassmorphic download toast colours
+    private static final int COLOR_WINDOW = 0xFF0A0F16;
+    private static final int COLOR_HIGHLIGHT = 0xFF34D399;
+    private static final int COLOR_BORDER = 0xFF1F4B3B;
+    private static final int COLOR_LIT = 0xFF34D399;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint title = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -74,9 +73,9 @@ public final class MtaTransferBox extends View {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(11f * SCALE);
         title.setColor(0xFFFFFFFF);
-        info.setTypeface(Typeface.DEFAULT);
-        info.setTextSize(12f * SCALE);
-        info.setColor(0xFF000000);
+        info.setTypeface(Typeface.DEFAULT_BOLD);
+        info.setTextSize(10.5f * SCALE);
+        info.setColor(0xFFF8FAFC);
         locale = getResources().getConfiguration().getLocales().get(0);
         cancelHint = context.getString(R.string.transfer_cancel_hint);
         String sample = dataUnit(1023999);
@@ -149,36 +148,42 @@ public final class MtaTransferBox extends View {
         float top = getHeight() * 0.85f - HEIGHT * 0.5f;
         int alpha = Math.round(255 * ALPHA);
 
-        // Window: body, the lighter top edge of the title bar, and the border.
+        float corner = 10f * SCALE;
+        rect.set(left, top, left + width, top + HEIGHT);
         fill.setStyle(Paint.Style.FILL);
         fill.setColor(COLOR_WINDOW);
         fill.setAlpha(alpha);
-        canvas.drawRect(left, top, left + width, top + HEIGHT, fill);
-        fill.setColor(COLOR_HIGHLIGHT);
-        fill.setAlpha(alpha);
-        canvas.drawRect(left, top, left + width, top + (1.5f * SCALE), fill);
+        canvas.drawRoundRect(rect, corner, corner, fill);
         fill.setStyle(Paint.Style.STROKE);
-        fill.setStrokeWidth(1.5f * SCALE);
+        fill.setStrokeWidth(1.0f * SCALE);
         fill.setColor(COLOR_BORDER);
         fill.setAlpha(alpha);
-        canvas.drawRect(left, top, left + width, top + HEIGHT, fill);
+        canvas.drawRoundRect(rect, corner, corner, fill);
         fill.setStyle(Paint.Style.FILL);
 
         // Title: "Download Progress: X of Y", centred in the title bar.
         String progressText = getContext().getString(R.string.transfer_progress, dataUnit(done), dataUnit(total));
         String text = TextUtils.ellipsize(progressText, title, width - SPACER, TextUtils.TruncateAt.END).toString();
-        title.setAlpha(alpha);
+        title.setAlpha(255);
         float titleY = top + (Y_START - (title.descent() + title.ascent())) * 0.5f;
         canvas.drawText(text, left + (width - title.measureText(text)) * 0.5f, titleY, title);
 
-        // Progress bar: lit part only (the dim part is transparent in the skin).
-        float barTop = top + Y_START;
+        // Progress bar track + emerald lit fill.
+        float padX = 8f * SCALE;
+        float barTop = top + Y_START + 2f * SCALE;
         float barHeight = HEIGHT - Y_START - SPACER;
+        float barCorner = barHeight * 0.35f;
+        float trackW = Math.max(0f, width - 2f * padX);
+        rect.set(left + padX, barTop, left + padX + trackW, barTop + barHeight);
+        fill.setColor(0xFF16202C);
+        fill.setAlpha(alpha);
+        canvas.drawRoundRect(rect, barCorner, barCorner, fill);
+
         float progress = (float) ((double) done / (double) total);
         fill.setColor(COLOR_LIT);
-        fill.setAlpha(alpha);
-        rect.set(left, barTop, left + width * progress, barTop + barHeight);
-        canvas.drawRect(rect, fill);
+        fill.setAlpha(210);
+        rect.set(left + padX, barTop, left + padX + Math.max(barHeight * 0.6f, trackW * progress), barTop + barHeight);
+        canvas.drawRoundRect(rect, barCorner, barCorner, fill);
 
         // Icon and label, centred together inside the bar.
         float iconTextGap = 6f * SCALE;
