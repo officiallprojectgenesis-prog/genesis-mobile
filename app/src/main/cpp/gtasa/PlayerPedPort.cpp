@@ -579,6 +579,51 @@ IsReleasedFn g_origIsReleased = nullptr;
 IsDoubleTappedFn g_origIsDoubleTapped = nullptr;
 bool g_touchHooks = false;
 
+// Device 2026-12-27 12:08:56: CTouchInterface::IsTouched (+0xb0, ldr x2,[x8,#0xa0]) faulted on a widget whose vtable
+// word was garbage (0xa0e4bfb68e80ff15) right after a remote player's skin changed. A widget vtable always lies in
+// libGTASA's image; a slot whose vtable does not is cleared (null slots are normal and skipped by the game, see
+// SampleVehicleTouchControlBounds) so neither IsTouched nor CTouchInterface::DrawAll dereferences it.
+bool TouchWidgetUsable(int widget) {
+    static void** widgets = [] {
+        void* library = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
+        return library ? static_cast<void**>(dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
+    }();
+    static void* gtaBase = nullptr;
+    static void* goodVtables[16] = {};
+    if (!widgets || widget < 0 || widget >= 190) return widgets != nullptr ? false : true;
+    void* object = widgets[widget];
+    if (!object) return true;  // the original handles an empty slot
+    const auto addr = reinterpret_cast<uintptr_t>(object);
+    bool ok = addr >= 0x10000u && (addr & 7u) == 0;
+    void* vtable = nullptr;
+    if (ok) std::memcpy(&vtable, object, sizeof(vtable));
+    if (ok) {
+        for (void* known : goodVtables) {
+            if (known == vtable) return true;
+        }
+        Dl_info info{};
+        if (!gtaBase) {
+            Dl_info self{};
+            if (dladdr(reinterpret_cast<void*>(widgets), &self)) gtaBase = self.dli_fbase;
+        }
+        ok = vtable && (reinterpret_cast<uintptr_t>(vtable) & 7u) == 0 && dladdr(vtable, &info) &&
+             info.dli_fbase == gtaBase;
+        if (ok) {
+            for (void*& slot : goodVtables) {
+                if (!slot) { slot = vtable; break; }
+            }
+            return true;
+        }
+    }
+    static int reports = 0;
+    if (reports < 8) {
+        ++reports;
+        ENGINE_LOGI("DIAG touch widget %d: corrupt object %p (vtable %p) cleared", widget, object, vtable);
+    }
+    widgets[widget] = nullptr;
+    return false;
+}
+
 #ifdef __ANDROID__
 using AimVector = PlayerWeaponSync::Vector;
 using CameraTargetFn = void (*)(void*, float, AimVector, AimVector&, AimVector&);
@@ -755,14 +800,23 @@ bool HookIsTouched(int widget, void* out, int arg) {
         if (out) std::memset(out, 0, 8);  // CVector2D
         return RemoteWidgetHeld(widget);
     }
+    if (!TouchWidgetUsable(widget)) {
+        if (out) std::memset(out, 0, 8);
+        return false;
+    }
     return g_origIsTouched ? g_origIsTouched(widget, out, arg) : false;
 }
 bool HookIsHeldDown(int widget, int arg) {
     if (g_remoteContext) return false;
+    if (!TouchWidgetUsable(widget)) return false;
     return g_origIsHeldDown ? g_origIsHeldDown(widget, arg) : false;
 }
 bool HookIsReleased(int widget, void* out, int arg) {
     if (g_remoteContext) {
+        if (out) std::memset(out, 0, 8);
+        return false;
+    }
+    if (!TouchWidgetUsable(widget)) {
         if (out) std::memset(out, 0, 8);
         return false;
     }
@@ -782,6 +836,7 @@ bool HookIsDoubleTapped(int widget, bool flag, int arg) {
                    ((g_remoteHeld & kButtonRightShoulder1) && (g_remotePressed & kButtonTriangle));
         return (widget == kWidgetSprintA || widget == kWidgetSprintB) && (g_remotePressed & kButtonSquare) != 0;
     }
+    if (!TouchWidgetUsable(widget)) return false;
     return g_origIsDoubleTapped ? g_origIsDoubleTapped(widget, flag, arg) : false;
 }
 
