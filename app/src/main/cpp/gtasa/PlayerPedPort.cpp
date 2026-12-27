@@ -220,8 +220,28 @@ void SetRemotePedHeading(void* ped, float heading) {
     *reinterpret_cast<float*>(raw + 0x6C8) = heading;
 }
 
+namespace {
+void SetRemotePose(void* ped, float x, float y, float z, float heading);
+}
+
+// CPed::Teleport / CEntitySA::Teleport: CWorld::Remove, write the transform, CWorld::Add. CWorld::Add runs
+// UpdateRW + UpdateRwFrame and links the entity into the sectors around its new position (and back onto the moving list
+// when it is not static). Writing only the matrix left a body linked to the sectors where it was created: the renderer
+// scans sectors around the camera, so the body was never drawn while its nametag (drawn from the position) was.
+// Device 2026-12-27: remote PC and phone players showed only a nametag on the phone. A ped in a vehicle (bInVehicle,
+// +0x585 bit 0) is out of the world and placed by its seat, so it is not relinked.
 void PlaceRemotePlayerPed(void* ped, float x, float y, float z, float heading) {
     if (!ped) return;
+    auto& api = Fns();
+    const bool inVehicle = (static_cast<unsigned char*>(ped)[0x585] & 1u) != 0;
+    const bool relink = !inVehicle && api.worldRemove && api.worldAdd;
+    if (relink) api.worldRemove(ped);
+    SetRemotePose(ped, x, y, z, heading);
+    if (relink) api.worldAdd(ped);
+}
+
+namespace {
+void SetRemotePose(void* ped, float x, float y, float z, float heading) {
     auto& api = Fns();
     if (api.setMatrix && std::isfinite(heading)) {
         // up.z at +0x28 is 1, so CPlaceable::SetMatrix (0x4ebf5c) keeps a simple
@@ -252,6 +272,7 @@ void PlaceRemotePlayerPed(void* ped, float x, float y, float z, float heading) {
     auto* speed = reinterpret_cast<float*>(raw + 0x68);
     speed[0] = speed[1] = speed[2] = 0.f;
 }
+}  // namespace
 
 // CPlayerPedSA::CPlayerPedSA for a remote ped (CPlayerPedSA.cpp 66-90): a private CPlayerPedDataSAInterface copied from
 // the local player's, the local CWanted kept (m_Wanted = pLocalWanted), and a private CPedClothesDesc (operator new +
@@ -360,7 +381,7 @@ void* CreateRemotePlayerPed(int model, float x, float y, float z, float heading,
     const int skin = ((keepCj || privateData) && model == 0) ? 0 : VisibleModel(model);
     if (api.setModel) api.setModel(ped, static_cast<unsigned>(skin));
     if (api.setCreatedBy) api.setCreatedBy(ped, kCreatedByScript);
-    PlaceRemotePlayerPed(ped, x, y, z, heading);
+    SetRemotePose(ped, x, y, z, heading);  // not in the world yet: CWorld::Add below links it
     if (api.setState) api.setState(ped, kPedStateIdle);
     api.worldAdd(ped);
     static int reported = 0;
