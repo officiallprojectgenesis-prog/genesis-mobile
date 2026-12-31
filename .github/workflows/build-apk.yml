@@ -33,6 +33,7 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: 'gradle'
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -50,7 +51,18 @@ jobs:
 
       - name: Build Release APK
         working-directory: genesis-mobile
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: |
+          for i in 1 2 3; do
+            echo "Gradle build attempt $i/3"
+            if ./gradlew assembleRelease --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "$i" -lt 3 ]; then
+              echo "Build failed (possible Maven 429 rate limit), retrying in 20s..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Prepare Release Assets & version.json
         run: |
