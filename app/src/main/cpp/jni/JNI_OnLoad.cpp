@@ -1631,6 +1631,16 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualSteering(
 }
 
 JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualVehicleControls(
+        JNIEnv*, jobject, jint steering, jint accelerate, jint brake, jboolean handBrake, jboolean horn) {
+    WorldRPG::Game::SetVirtualSteering(steering);
+    WorldRPG::Game::SetVirtualAccelerate(accelerate);
+    WorldRPG::Game::SetVirtualBrake(brake);
+    WorldRPG::Game::SetVirtualHandBrake(handBrake == JNI_TRUE);
+    WorldRPG::Game::SetVirtualHorn(horn == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetSteeringArrowsEnabled(JNIEnv*, jobject, jboolean enabled) {
     WorldRPG::Game::SetSteeringArrowsEnabled(enabled == JNI_TRUE);
 }

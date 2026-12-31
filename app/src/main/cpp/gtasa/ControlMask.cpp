@@ -77,6 +77,10 @@ constexpr std::array<Row, 44> kRows = {{
 std::array<Original, kRows.size()> g_original{};
 std::atomic<bool> g_ready{false};
 std::atomic<int> g_virtualSteering{0};
+std::atomic<int> g_virtualAccelerate{0};
+std::atomic<int> g_virtualBrake{0};
+std::atomic<bool> g_virtualHandBrake{false};
+std::atomic<bool> g_virtualHorn{false};
 std::atomic<bool> g_steeringArrowsEnabled{true};
 
 template <size_t I>
@@ -111,9 +115,30 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
     // A remote player's body runs CPlayerPed::ProcessControl on a swapped pad (PlayerPedPort.cpp
     // RemotePlayerProcessControl). That pad belongs to the remote player, so the local toggles do not apply to it.
     if (InRemoteControlContext()) return raw;
-    if constexpr (kRows[I].getter == Getter::SteeringLeftRight) {
-        if (g_steeringArrowsEnabled.load(std::memory_order_relaxed)) {
+    if (g_steeringArrowsEnabled.load(std::memory_order_relaxed)) {
+        if constexpr (kRows[I].getter == Getter::SteeringLeftRight) {
             raw = g_virtualSteering.load(std::memory_order_relaxed);
+        } else if constexpr (kRows[I].getter == Getter::Accelerate ||
+                             kRows[I].getter == Getter::AccelerateJustDown ||
+                             kRows[I].getter == Getter::Brake ||
+                             kRows[I].getter == Getter::HandBrake ||
+                             kRows[I].getter == Getter::Horn ||
+                             kRows[I].getter == Getter::HornJustDown) {
+            const uint32_t veh = LocalVehicleId();
+            if (veh != 0 && veh != 0xFFFFFFFFu) {
+                if constexpr (kRows[I].getter == Getter::Accelerate) {
+                    raw = g_virtualAccelerate.load(std::memory_order_relaxed);
+                } else if constexpr (kRows[I].getter == Getter::AccelerateJustDown) {
+                    raw = g_virtualAccelerate.load(std::memory_order_relaxed) > 0 ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::Brake) {
+                    raw = g_virtualBrake.load(std::memory_order_relaxed);
+                } else if constexpr (kRows[I].getter == Getter::HandBrake) {
+                    raw = g_virtualHandBrake.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::Horn ||
+                                     kRows[I].getter == Getter::HornJustDown) {
+                    raw = g_virtualHorn.load(std::memory_order_relaxed) ? 1 : 0;
+                }
+            }
         }
     }
     return Controls::MaskGetter(kRows[I].getter, raw);
@@ -154,6 +179,27 @@ void SetVirtualSteering(int value) {
     g_virtualSteering.store(value, std::memory_order_relaxed);
 }
 int VirtualSteering() { return g_virtualSteering.load(std::memory_order_relaxed); }
+
+void SetVirtualAccelerate(int value) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    g_virtualAccelerate.store(value, std::memory_order_relaxed);
+}
+int VirtualAccelerate() { return g_virtualAccelerate.load(std::memory_order_relaxed); }
+
+void SetVirtualBrake(int value) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    g_virtualBrake.store(value, std::memory_order_relaxed);
+}
+int VirtualBrake() { return g_virtualBrake.load(std::memory_order_relaxed); }
+
+void SetVirtualHandBrake(bool pressed) { g_virtualHandBrake.store(pressed, std::memory_order_relaxed); }
+bool VirtualHandBrake() { return g_virtualHandBrake.load(std::memory_order_relaxed); }
+
+void SetVirtualHorn(bool pressed) { g_virtualHorn.store(pressed, std::memory_order_relaxed); }
+bool VirtualHorn() { return g_virtualHorn.load(std::memory_order_relaxed); }
+
 void SetSteeringArrowsEnabled(bool enabled) { g_steeringArrowsEnabled.store(enabled, std::memory_order_relaxed); }
 bool SteeringArrowsEnabled() { return g_steeringArrowsEnabled.load(std::memory_order_relaxed); }
 
@@ -163,6 +209,14 @@ bool InstallControlMask() { return false; }
 bool ControlMaskReady() { return false; }
 void SetVirtualSteering(int) {}
 int VirtualSteering() { return 0; }
+void SetVirtualAccelerate(int) {}
+int VirtualAccelerate() { return 0; }
+void SetVirtualBrake(int) {}
+int VirtualBrake() { return 0; }
+void SetVirtualHandBrake(bool) {}
+bool VirtualHandBrake() { return false; }
+void SetVirtualHorn(bool) {}
+bool VirtualHorn() { return false; }
 void SetSteeringArrowsEnabled(bool) {}
 bool SteeringArrowsEnabled() { return true; }
 

@@ -1068,9 +1068,18 @@ static void SamplePadControls(const TaskFns& api, LocalCarState& c) {
         int steerRaw = SteeringArrowsEnabled() ? VirtualSteering() : api.padSteering(pad);
         c.steering = static_cast<int16_t>(std::clamp(MaskGetter(Getter::SteeringLeftRight, steerRaw), -128, 128));
     }
-    if (api.padAccelerate) c.accelerate = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Accelerate, api.padAccelerate(pad)), 0, 255));
-    if (api.padBrake) c.brake = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Brake, api.padBrake(pad)), 0, 255));
-    if (api.padHandBrake) c.handBrake = MaskGetter(Getter::HandBrake, api.padHandBrake(pad)) != 0;
+    if (api.padAccelerate) {
+        int accelRaw = SteeringArrowsEnabled() ? VirtualAccelerate() : api.padAccelerate(pad);
+        c.accelerate = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Accelerate, accelRaw), 0, 255));
+    }
+    if (api.padBrake) {
+        int brakeRaw = SteeringArrowsEnabled() ? VirtualBrake() : api.padBrake(pad);
+        c.brake = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Brake, brakeRaw), 0, 255));
+    }
+    if (api.padHandBrake) {
+        int hbRaw = SteeringArrowsEnabled() ? (VirtualHandBrake() ? 1 : 0) : api.padHandBrake(pad);
+        c.handBrake = MaskGetter(Getter::HandBrake, hbRaw) != 0;
+    }
     if (api.padHorn) c.horn = MaskGetter(Getter::Horn, api.padHorn(pad, false)) != 0;
     if (api.padLookLeft) c.lookLeft = MaskGetter(Getter::LookLeft, api.padLookLeft(pad, true)) != 0;
     if (api.padLookRight) c.lookRight = MaskGetter(Getter::LookRight, api.padLookRight(pad, true)) != 0;
@@ -2893,10 +2902,20 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
         unsigned char* widget = widgets[i];
         if (!widget) continue;
         auto* vtable = *reinterpret_cast<void* const* const*>(widget);
-        if (!vtable || vtable[5] != enterCarDraw) continue;
-        if (shouldShow) {
-            widget[0x59] = 1;
-        } else {
+        if (!vtable) continue;
+        if (vtable[5] == enterCarDraw) {
+            if (shouldShow) {
+                widget[0x59] = 1;
+            } else {
+                widget[0x59] = 0;
+                widget[0x58] = 0;
+            }
+            continue;
+        }
+        // Hide GTA native Gas (0), Brake (2), Handbrake (3), and Horn (4) while custom multi-touch
+        // Project Genesis vehicle controls are active, avoiding ghost touches and double UI.
+        if (vehicle && WorldRPG::Game::SteeringArrowsEnabled() &&
+            (i == 0 || i == 2 || i == 3 || i == 4)) {
             widget[0x59] = 0;
             widget[0x58] = 0;
         }
