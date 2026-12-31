@@ -1641,6 +1641,11 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualVehicleCo
 }
 
 JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualExitVehicle(JNIEnv*, jobject, jboolean pressed) {
+    WorldRPG::Game::SetVirtualExitVehicle(pressed == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetSteeringArrowsEnabled(JNIEnv*, jobject, jboolean enabled) {
     WorldRPG::Game::SetSteeringArrowsEnabled(enabled == JNI_TRUE);
 }

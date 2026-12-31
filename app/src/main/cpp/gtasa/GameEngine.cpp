@@ -2903,8 +2903,9 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
         if (!widget) continue;
         auto* vtable = *reinterpret_cast<void* const* const*>(widget);
         if (!vtable) continue;
+        const bool customVehUi = (vehicle != nullptr) && WorldRPG::Game::SteeringArrowsEnabled();
         if (vtable[5] == enterCarDraw) {
-            if (shouldShow) {
+            if (shouldShow && !customVehUi) {
                 widget[0x59] = 1;
             } else {
                 widget[0x59] = 0;
@@ -2912,10 +2913,10 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
             }
             continue;
         }
-        // Hide GTA native Gas (0), Brake (2), Handbrake (3), and Horn (4) while custom multi-touch
-        // Project Genesis vehicle controls are active, avoiding ghost touches and double UI.
-        if (vehicle && WorldRPG::Game::SteeringArrowsEnabled() &&
-            (i == 0 || i == 2 || i == 3 || i == 4)) {
+        // Hide GTA native vehicle controls (Gas 0, Brake 2, Handbrake 3, Horn 4, Exit 7, Extra 18/172)
+        // while the unified multi-touch Project Genesis vehicle controls overlay is active.
+        if (customVehUi &&
+            (i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 172)) {
             widget[0x59] = 0;
             widget[0x58] = 0;
         }

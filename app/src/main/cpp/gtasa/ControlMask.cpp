@@ -81,6 +81,7 @@ std::atomic<int> g_virtualAccelerate{0};
 std::atomic<int> g_virtualBrake{0};
 std::atomic<bool> g_virtualHandBrake{false};
 std::atomic<bool> g_virtualHorn{false};
+std::atomic<bool> g_virtualExitVehicle{false};
 std::atomic<bool> g_steeringArrowsEnabled{true};
 
 template <size_t I>
@@ -123,7 +124,9 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
                              kRows[I].getter == Getter::Brake ||
                              kRows[I].getter == Getter::HandBrake ||
                              kRows[I].getter == Getter::Horn ||
-                             kRows[I].getter == Getter::HornJustDown) {
+                             kRows[I].getter == Getter::HornJustDown ||
+                             kRows[I].getter == Getter::ExitVehicle ||
+                             kRows[I].getter == Getter::ExitVehicleJustDown) {
             const uint32_t veh = LocalVehicleId();
             if (veh != 0 && veh != 0xFFFFFFFFu) {
                 if constexpr (kRows[I].getter == Getter::Accelerate) {
@@ -137,6 +140,9 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
                 } else if constexpr (kRows[I].getter == Getter::Horn ||
                                      kRows[I].getter == Getter::HornJustDown) {
                     raw = g_virtualHorn.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::ExitVehicle ||
+                                     kRows[I].getter == Getter::ExitVehicleJustDown) {
+                    raw = g_virtualExitVehicle.load(std::memory_order_relaxed) ? 1 : 0;
                 }
             }
         }
@@ -200,6 +206,9 @@ bool VirtualHandBrake() { return g_virtualHandBrake.load(std::memory_order_relax
 void SetVirtualHorn(bool pressed) { g_virtualHorn.store(pressed, std::memory_order_relaxed); }
 bool VirtualHorn() { return g_virtualHorn.load(std::memory_order_relaxed); }
 
+void SetVirtualExitVehicle(bool pressed) { g_virtualExitVehicle.store(pressed, std::memory_order_relaxed); }
+bool VirtualExitVehicle() { return g_virtualExitVehicle.load(std::memory_order_relaxed); }
+
 void SetSteeringArrowsEnabled(bool enabled) { g_steeringArrowsEnabled.store(enabled, std::memory_order_relaxed); }
 bool SteeringArrowsEnabled() { return g_steeringArrowsEnabled.load(std::memory_order_relaxed); }
 
@@ -217,6 +226,8 @@ void SetVirtualHandBrake(bool) {}
 bool VirtualHandBrake() { return false; }
 void SetVirtualHorn(bool) {}
 bool VirtualHorn() { return false; }
+void SetVirtualExitVehicle(bool) {}
+bool VirtualExitVehicle() { return false; }
 void SetSteeringArrowsEnabled(bool) {}
 bool SteeringArrowsEnabled() { return true; }
 

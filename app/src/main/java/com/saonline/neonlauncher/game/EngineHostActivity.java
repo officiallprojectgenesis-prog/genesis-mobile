@@ -306,6 +306,7 @@ public final class EngineHostActivity extends GTASA {
     private native String nativeMapSnapshot();
     private native void nativeSetVirtualSteering(int value);
     private native void nativeSetVirtualVehicleControls(int steering, int accelerate, int brake, boolean handBrake, boolean horn);
+    private native void nativeSetVirtualExitVehicle(boolean pressed);
     private native void nativeSetSteeringArrowsEnabled(boolean enabled);
     private native boolean nativeLocalInVehicle();
     private static final int VBTN_NONE = 0;
@@ -315,6 +316,7 @@ public final class EngineHostActivity extends GTASA {
     private static final int VBTN_BRAKE = 4;
     private static final int VBTN_HANDBRAKE = 5;
     private static final int VBTN_HORN = 6;
+    private static final int VBTN_EXIT = 7;
     private LinearLayout steeringArrowsView;
     private LinearLayout vehicleRightControlsView;
     private Button steerLeftButton;
@@ -323,12 +325,14 @@ public final class EngineHostActivity extends GTASA {
     private Button brakeButton;
     private Button handbrakeButton;
     private Button hornButton;
+    private Button exitVehicleButton;
     private final android.util.SparseIntArray vehiclePointerMap = new android.util.SparseIntArray();
     private int lastVirtSteer;
     private int lastVirtAccel;
     private int lastVirtBrake;
     private boolean lastVirtHandBrake;
     private boolean lastVirtHorn;
+    private boolean lastVirtExit;
     private boolean steeringPollRunning;
     private final Runnable steeringPollTask = new Runnable() {
         @Override
@@ -428,11 +432,15 @@ public final class EngineHostActivity extends GTASA {
         LinearLayout auxRow = new LinearLayout(this);
         auxRow.setOrientation(LinearLayout.HORIZONTAL);
         auxRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button exitBtn = makeVehicleControlButton("EXIT", 12f);
         Button horn = makeVehicleControlButton("H", 16f);
         Button handbrake = makeVehicleControlButton("P", 18f);
+        LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(dp(58), dp(48));
         LinearLayout.LayoutParams hornLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        hornLp.leftMargin = dp(10);
         LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(dp(56), dp(56));
-        hbLp.leftMargin = dp(12);
+        hbLp.leftMargin = dp(10);
+        auxRow.addView(exitBtn, exitLp);
         auxRow.addView(horn, hornLp);
         auxRow.addView(handbrake, hbLp);
 
@@ -470,6 +478,7 @@ public final class EngineHostActivity extends GTASA {
         brakeButton = brake;
         handbrakeButton = handbrake;
         hornButton = horn;
+        exitVehicleButton = exitBtn;
     }
 
     private boolean isPointInButton(View view, float rawX, float rawY, int slopPx) {
@@ -490,6 +499,7 @@ public final class EngineHostActivity extends GTASA {
         if (isPointInButton(steerRightButton, rawX, rawY, slop)) return VBTN_RIGHT;
         if (isPointInButton(handbrakeButton, rawX, rawY, slop)) return VBTN_HANDBRAKE;
         if (isPointInButton(hornButton, rawX, rawY, slop)) return VBTN_HORN;
+        if (isPointInButton(exitVehicleButton, rawX, rawY, slop)) return VBTN_EXIT;
         return VBTN_NONE;
     }
 
@@ -562,7 +572,7 @@ public final class EngineHostActivity extends GTASA {
     }
 
     private void applyVirtualVehicleControlState() {
-        boolean left = false, right = false, gas = false, brake = false, hb = false, horn = false;
+        boolean left = false, right = false, gas = false, brake = false, hb = false, horn = false, exit = false;
         for (int i = 0; i < vehiclePointerMap.size(); ++i) {
             switch (vehiclePointerMap.valueAt(i)) {
                 case VBTN_LEFT: left = true; break;
@@ -571,6 +581,7 @@ public final class EngineHostActivity extends GTASA {
                 case VBTN_BRAKE: brake = true; break;
                 case VBTN_HANDBRAKE: hb = true; break;
                 case VBTN_HORN: horn = true; break;
+                case VBTN_EXIT: exit = true; break;
                 default: break;
             }
         }
@@ -580,22 +591,25 @@ public final class EngineHostActivity extends GTASA {
         setVehicleBtnVisual(brakeButton, brake, 0xCCEF4444, 0xFFFCA5A5);
         setVehicleBtnVisual(handbrakeButton, hb, 0xCCF59E0B, 0xFFFCD34D);
         setVehicleBtnVisual(hornButton, horn, 0xCC38BDF8, 0xFFBAE6FD);
+        setVehicleBtnVisual(exitVehicleButton, exit, 0xCCDC2626, 0xFFFCA5A5);
 
         int steer = (right ? 128 : 0) - (left ? 128 : 0);
         int accel = gas ? 255 : 0;
         int brk = brake ? 255 : 0;
-        if (steer == lastVirtSteer && accel == lastVirtAccel && brk == lastVirtBrake
-                && hb == lastVirtHandBrake && horn == lastVirtHorn) {
-            return;
-        }
+        boolean driveChanged = (steer != lastVirtSteer || accel != lastVirtAccel || brk != lastVirtBrake
+                || hb != lastVirtHandBrake || horn != lastVirtHorn);
+        boolean exitChanged = (exit != lastVirtExit);
+        if (!driveChanged && !exitChanged) return;
         lastVirtSteer = steer;
         lastVirtAccel = accel;
         lastVirtBrake = brk;
         lastVirtHandBrake = hb;
         lastVirtHorn = horn;
+        lastVirtExit = exit;
         if (!clientReady) return;
         try {
-            nativeSetVirtualVehicleControls(steer, accel, brk, hb, horn);
+            if (driveChanged) nativeSetVirtualVehicleControls(steer, accel, brk, hb, horn);
+            if (exitChanged) nativeSetVirtualExitVehicle(exit);
         } catch (UnsatisfiedLinkError ignored) {}
     }
 

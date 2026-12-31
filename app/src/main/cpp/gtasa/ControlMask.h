@@ -21,6 +21,8 @@ void SetVirtualHandBrake(bool pressed);
 bool VirtualHandBrake();
 void SetVirtualHorn(bool pressed);
 bool VirtualHorn();
+void SetVirtualExitVehicle(bool pressed);
+bool VirtualExitVehicle();
 void SetSteeringArrowsEnabled(bool enabled);
 bool SteeringArrowsEnabled();
 
