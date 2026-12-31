@@ -4605,6 +4605,7 @@ bool ActiveVmOnChat(const char* text, int red, int green, int blue, uint8_t mess
     return g_active && g_active->onChatMessage(text, red, green, blue, messageType, sourceElement);
 }
 void ActiveVmAppendDraw(const std::string& lines) { g_dx.frame += lines; }
+std::string ActiveVmPendingDraw() { return g_dx.frame; }
 void ActiveVmAppendPostGuiDraw(const std::string& lines) { g_dx.postGuiFrame += lines; }
 std::string ActiveVmResourceFile(const std::string& path) { return DxImageFile(path); }
 lua_State* ActiveVmState() { return g_dx.L; }

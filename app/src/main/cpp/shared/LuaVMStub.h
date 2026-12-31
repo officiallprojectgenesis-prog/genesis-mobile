@@ -113,6 +113,8 @@ std::string ActiveVmPump(bool renderFrame = true);
 // Appends draw lines ("L ...\n", "P ...\n") to the DX frame being built. VM thread.
 void ActiveVmAppendDraw(const std::string& lines);
 void ActiveVmAppendPostGuiDraw(const std::string& lines);
+// Returns draw lines queued for the current DX frame (used to flush rt: targets before dxGetTexturePixels).
+std::string ActiveVmPendingDraw();
 // Cache file of a resource path as dxDrawImage resolves it ("img/a.png" in the running
 // resource, ":other/img/a.png" in another). Empty for a bad path or when no resource runs.
 std::string ActiveVmResourceFile(const std::string& path);

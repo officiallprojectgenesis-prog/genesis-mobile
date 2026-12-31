@@ -276,7 +276,17 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
     DxShader::WorldShaderSnapshot snap;
     std::string texKey;
     const DxShader::Image* image = nullptr;
-    if (!SelectShaderImage(shaderId, snap, texKey, image)) return nullptr;
+    const bool hasImage = SelectShaderImage(shaderId, snap, texKey, image);
+
+    DxShader::Image placeholder;
+    if (!hasImage) {
+        if (!snap.effect) return nullptr;
+        placeholder.width = 1;
+        placeholder.height = 1;
+        placeholder.pixels = {0xFFFFFFFFu};
+        image = &placeholder;
+        texKey = "__pending__";
+    }
 
     std::lock_guard<std::mutex> lock(g_rwCacheMutex);
     auto& entry = g_rwCache[shaderId];
@@ -289,18 +299,77 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
     }
 
     const uint16_t origFilterBits = Field<uint16_t>(origTexture, kRwTextureFilterOff);
-    void* newTex = BuildRwTextureFromImage(*image, texName.c_str(), origFilterBits);
-    if (!newTex) return entry.rwTexture;
+    if (!entry.rwTexture) {
+        void* newTex = BuildRwTextureFromImage(*image, texName.c_str(), origFilterBits);
+        if (!newTex) return nullptr;
+        entry.rwTexture = newTex;
+        entry.rwRaster = Field<void*>(newTex, kRwTextureRasterOff);
+        entry.revision = snap.revision;
+        entry.texKey = texKey;
+        entry.width = image->width;
+        entry.height = image->height;
+        WSH_LOGI("Built replacement RwTexture for shader=%u tex='%s' key='%s' (%ux%u) -> %p",
+                 shaderId, texName.c_str(), texKey.c_str(), entry.width, entry.height, newTex);
+        return newTex;
+    }
 
-    if (entry.rwTexture) RetireOldRwTexture(entry.rwTexture);
-    entry.rwTexture = newTex;
+    // Update the raster on our OWN RwTextureCreate-backed RwTexture* so vehicles/models
+    // that already received it (e.g. plate1 loaded before onClientRender) show the real texture.
+    if (!hasImage) return entry.rwTexture;
+    void* newRaster = BuildRwRasterFromImage(*image);
+    if (!newRaster) return entry.rwTexture;
+    void* oldRaster = Field<void*>(entry.rwTexture, kRwTextureRasterOff);
+    Field<void*>(entry.rwTexture, kRwTextureRasterOff) = newRaster;
+    Field<uint16_t>(entry.rwTexture, kRwTextureFilterOff) = SafeNonMipFilter(origFilterBits);
+    if (oldRaster) g_retiredRwRasters.push_back(oldRaster);
+    entry.rwRaster = newRaster;
     entry.revision = snap.revision;
     entry.texKey = texKey;
     entry.width = image->width;
     entry.height = image->height;
-    WSH_LOGI("Built replacement RwTexture for shader=%u tex='%s' key='%s' (%ux%u) -> %p",
-             shaderId, texName.c_str(), texKey.c_str(), entry.width, entry.height, newTex);
-    return newTex;
+    WSH_LOGI("Updated owned RwTexture raster for shader=%u tex='%s' key='%s' (%ux%u) -> %p",
+             shaderId, texName.c_str(), texKey.c_str(), entry.width, entry.height, entry.rwTexture);
+    return entry.rwTexture;
+}
+
+void RefreshOwnedRwTextureRasters() {
+    if (!g_rw.Ready()) return;
+    struct EntryInfo { uint32_t shaderId; void* rwTexture; uint64_t revision; std::string texKey; unsigned width; unsigned height; };
+    std::vector<EntryInfo> entries;
+    {
+        std::lock_guard<std::mutex> lock(g_rwCacheMutex);
+        for (const auto& [id, e] : g_rwCache) {
+            if (e.rwTexture) entries.push_back({id, e.rwTexture, e.revision, e.texKey, e.width, e.height});
+        }
+    }
+    for (const auto& info : entries) {
+        DxShader::WorldShaderSnapshot snap;
+        std::string texKey;
+        const DxShader::Image* image = nullptr;
+        if (!SelectShaderImage(info.shaderId, snap, texKey, image)) continue;
+        if (info.revision == snap.revision && info.texKey == texKey &&
+            info.width == image->width && info.height == image->height) {
+            continue;
+        }
+        void* newRaster = BuildRwRasterFromImage(*image);
+        if (!newRaster) continue;
+        std::lock_guard<std::mutex> lock(g_rwCacheMutex);
+        auto it = g_rwCache.find(info.shaderId);
+        if (it == g_rwCache.end() || it->second.rwTexture != info.rwTexture) {
+            g_retiredRwRasters.push_back(newRaster);
+            continue;
+        }
+        void* oldRaster = Field<void*>(it->second.rwTexture, kRwTextureRasterOff);
+        Field<void*>(it->second.rwTexture, kRwTextureRasterOff) = newRaster;
+        if (oldRaster) g_retiredRwRasters.push_back(oldRaster);
+        it->second.rwRaster = newRaster;
+        it->second.revision = snap.revision;
+        it->second.texKey = texKey;
+        it->second.width = image->width;
+        it->second.height = image->height;
+        WSH_LOGI("Refreshed owned RwTexture raster for shader=%u key='%s' (%ux%u)",
+                 info.shaderId, texKey.c_str(), image->width, image->height);
+    }
 }
 
 struct ScanContext {
@@ -511,6 +580,8 @@ void TickWorldShaderReplacements() {
 
     // Poll any pending or updated rt:/tx: render targets (e.g. dynamic license plates).
     DxShader::RefreshDynamicWorldTextures();
+    // Update our own RwTextureCreate-backed textures when a shader receives or updates its image.
+    RefreshOwnedRwTextureRasters();
 
     if (!g_loggedScannerActive) {
         g_loggedScannerActive = true;

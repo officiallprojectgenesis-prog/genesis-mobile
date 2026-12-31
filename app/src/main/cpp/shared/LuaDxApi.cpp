@@ -36,6 +36,7 @@ float FontHeight(const std::string& source, float pixelSize, bool bold);
 // returns false when the Activity is not available (host build) or the image cannot be handled.
 // The pixels of an image file, or of an overlay bitmap named "tx:<id>" or "rt:<id>".
 bool LoadPixels(const std::string& source, std::vector<uint32_t>& argb, unsigned& width, unsigned& height);
+bool FlushRenderTarget(const std::string& targetName, const std::string& commands);
 // The pixels of PNG or JPEG bytes.
 bool DecodePixels(const char* data, size_t size, std::vector<uint32_t>& argb, unsigned& width, unsigned& height);
 // PNG or JPEG bytes of the pixels.
@@ -955,6 +956,10 @@ int DxGetTexturePixels(lua_State* L) {
         return Fail(L, "dxGetTexturePixels", "number", index);
     std::vector<uint32_t> argb;
     unsigned fullWidth = 0, fullHeight = 0;
+    if (surface == 0 && texture->renderTarget) {
+        const std::string pending = ActiveVmPendingDraw();
+        if (!pending.empty()) WorldRPG::JniBridge::FlushRenderTarget(texture->file, pending);
+    }
     if (surface != 0 || !WorldRPG::JniBridge::LoadPixels(texture->file, argb, fullWidth, fullHeight) ||
         x + width > fullWidth || y + height > fullHeight) {
         lua_pushboolean(L, 0);

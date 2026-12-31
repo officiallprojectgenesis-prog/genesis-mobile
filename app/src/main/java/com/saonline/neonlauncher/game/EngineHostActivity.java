@@ -1911,6 +1911,11 @@ public final class EngineHostActivity extends GTASA {
     }
 
     @SuppressWarnings("unused")
+    public boolean onNativeFlushRenderTarget(String targetName, String commands) {
+        return MtaDxView.flushRenderTarget(targetName, commands);
+    }
+
+    @SuppressWarnings("unused")
     public int[] onNativeDecodePixels(byte[] data) {
         return MtaDxView.decodePixels(data);
     }

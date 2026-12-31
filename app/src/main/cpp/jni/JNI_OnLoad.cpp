@@ -84,6 +84,7 @@ static jmethodID g_onDxFrameMethod = nullptr;
 static jmethodID g_measureTextMethod = nullptr;
 static jmethodID g_fontHeightMethod = nullptr;
 static jmethodID g_loadPixelsMethod = nullptr;
+static jmethodID g_flushRenderTargetMethod = nullptr;
 static jmethodID g_decodePixelsMethod = nullptr;
 static jmethodID g_encodePixelsMethod = nullptr;
 static jmethodID g_storePixelsMethod = nullptr;
@@ -310,6 +311,29 @@ bool LoadPixels(const std::string& source, std::vector<uint32_t>& argb, unsigned
     env->DeleteLocalRef(jsource);
     env->DeleteLocalRef(activity);
     return TakePixels(env, result, argb, width, height);
+}
+
+bool FlushRenderTarget(const std::string& targetName, const std::string& commands) {
+    if (!g_flushRenderTargetMethod || targetName.empty() || commands.empty()) return false;
+    EnvScope scope;
+    JNIEnv* env = scope.env;
+    jobject activity = AcquireActivityRef(env);
+    if (!activity) return false;
+    jstring jtarget = NewJStringFromUtf8(env, targetName);
+    jstring jcmds = NewJStringFromUtf8(env, commands);
+    if (!jtarget || !jcmds) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (jtarget) env->DeleteLocalRef(jtarget);
+        if (jcmds) env->DeleteLocalRef(jcmds);
+        env->DeleteLocalRef(activity);
+        return false;
+    }
+    const jboolean ok = env->CallBooleanMethod(activity, g_flushRenderTargetMethod, jtarget, jcmds);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(jtarget);
+    env->DeleteLocalRef(jcmds);
+    env->DeleteLocalRef(activity);
+    return ok == JNI_TRUE;
 }
 
 bool DecodePixels(const char* data, size_t size, std::vector<uint32_t>& argb, unsigned& width, unsigned& height) {
@@ -638,6 +662,8 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeInit(JNIEnv* env, jobject
     if (!g_fontHeightMethod && env->ExceptionCheck()) env->ExceptionClear();
     g_loadPixelsMethod = env->GetMethodID(activityClass, "onNativeLoadPixels", "(Ljava/lang/String;)[I");
     if (!g_loadPixelsMethod && env->ExceptionCheck()) env->ExceptionClear();
+    g_flushRenderTargetMethod = env->GetMethodID(activityClass, "onNativeFlushRenderTarget", "(Ljava/lang/String;Ljava/lang/String;)Z");
+    if (!g_flushRenderTargetMethod && env->ExceptionCheck()) env->ExceptionClear();
     g_decodePixelsMethod = env->GetMethodID(activityClass, "onNativeDecodePixels", "([B)[I");
     if (!g_decodePixelsMethod && env->ExceptionCheck()) env->ExceptionClear();
     g_encodePixelsMethod = env->GetMethodID(activityClass, "onNativeEncodePixels", "([IIIZI)[B");
@@ -1295,6 +1321,7 @@ Java_com_saonline_neonlauncher_game_GameActivity_nativeDestroy(JNIEnv* env, jobj
         g_measureTextMethod = nullptr;
         g_fontHeightMethod = nullptr;
         g_loadPixelsMethod = nullptr;
+        g_flushRenderTargetMethod = nullptr;
         g_decodePixelsMethod = nullptr;
         g_encodePixelsMethod = nullptr;
         g_storePixelsMethod = nullptr;

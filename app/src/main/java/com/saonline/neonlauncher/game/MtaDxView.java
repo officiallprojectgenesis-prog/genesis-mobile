@@ -99,11 +99,16 @@ public final class MtaDxView extends View {
         }
     }
 
+    // Active instance used to flush pending render-target commands synchronously for dxGetTexturePixels.
+    private static volatile MtaDxView activeInstance;
+    private final Object renderLock = new Object();
+
     // Text size of scale 1: 15 px for the default font, the font height after an "F" line.
     private float textBase = 15f;
 
     public MtaDxView(android.content.Context context) {
         super(context);
+        activeInstance = this;
         setClickable(false);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         // Desktop dxDrawText draws plain text: no shadow (CGraphics::DrawStringQueued). A shadow layer of
@@ -360,48 +365,123 @@ public final class MtaDxView extends View {
                 }
             } catch (NumberFormatException ignored) {}
         }
-        // Every frame starts in "blend"; a "B" line at the top carries a mode set in an earlier frame.
-        setBlendMode(0);
-        selectFont("");
-        // The screen, or the bitmap of the render target selected by a "G" line.
-        Canvas screen = canvas;
-        screen.save();
-        int clipDepth = 0;
-        try {
-            screen.translate(0f, keyboardPanY());
-            if (viewportWidth > 0 && viewportHeight > 0 && getWidth() > 0 && canvasHeight() > 0)
-                screen.scale((float) getWidth() / viewportWidth, (float) canvasHeight() / viewportHeight);
-            for (String line : lines) {
-                try {
-                    if (line.startsWith("S ")) {
-                        if (pushClip(canvas, line.substring(2))) clipDepth++;
-                    } else if ("E".equals(line)) {
-                        if (clipDepth > 0) {
-                            canvas.restore();
-                            clipDepth--;
-                        }
-                    } else {
-                        if (line.startsWith("G")) {
-                            while (clipDepth > 0) {
+        synchronized (renderLock) {
+            // Every frame starts in "blend"; a "B" line at the top carries a mode set in an earlier frame.
+            setBlendMode(0);
+            selectFont("");
+            // The screen, or the bitmap of the render target selected by a "G" line.
+            Canvas screen = canvas;
+            screen.save();
+            int clipDepth = 0;
+            try {
+                screen.translate(0f, keyboardPanY());
+                if (viewportWidth > 0 && viewportHeight > 0 && getWidth() > 0 && canvasHeight() > 0)
+                    screen.scale((float) getWidth() / viewportWidth, (float) canvasHeight() / viewportHeight);
+                for (String line : lines) {
+                    try {
+                        if (line.startsWith("S ")) {
+                            if (pushClip(canvas, line.substring(2))) clipDepth++;
+                        } else if ("E".equals(line)) {
+                            if (clipDepth > 0) {
                                 canvas.restore();
                                 clipDepth--;
                             }
+                        } else {
+                            if (line.startsWith("G")) {
+                                while (clipDepth > 0) {
+                                    canvas.restore();
+                                    clipDepth--;
+                                }
+                            }
+                            canvas = drawLineOfFrame(canvas, screen, line);
                         }
-                        canvas = drawLineOfFrame(canvas, screen, line);
+                    } catch (RuntimeException error) {
+                        // One bad draw command must not take the Activity down.
                     }
-                } catch (RuntimeException error) {
-                    // One bad draw command must not take the Activity down.
                 }
+            } finally {
+                while (clipDepth > 0) {
+                    canvas.restore();
+                    clipDepth--;
+                }
+                screen.restore();
+                setBlendMode(0);
+                selectFont("");
             }
-        } finally {
-            while (clipDepth > 0) {
-                canvas.restore();
-                clipDepth--;
-            }
-            screen.restore();
-            setBlendMode(0);
-            selectFont("");
         }
+    }
+
+    /**
+     * Synchronously executes pending draw commands targeting a single render target ("rt:<id>")
+     * so dxGetTexturePixels(rt) immediately reads freshly drawn pixels (e.g. Georgian plates).
+     */
+    public static boolean flushRenderTarget(String targetName, String commands) {
+        MtaDxView view = activeInstance;
+        if (view == null || targetName == null || !targetName.startsWith("rt:")
+                || commands == null || commands.isEmpty()) {
+            return false;
+        }
+        String targetId = targetName.substring(3);
+        if (targetId.isEmpty()) return false;
+        boolean flushed = false;
+        synchronized (view.renderLock) {
+            view.setBlendMode(0);
+            view.selectFont("");
+            Canvas targetCanvas = null;
+            boolean inTarget = false;
+            int clipDepth = 0;
+            try {
+                for (String line : commands.split("\n")) {
+                    try {
+                        if (line.startsWith("G")) {
+                            while (clipDepth > 0 && targetCanvas != null) {
+                                targetCanvas.restore();
+                                clipDepth--;
+                            }
+                            String body = line.length() > 2 ? line.substring(2).trim() : "";
+                            if (body.isEmpty()) {
+                                inTarget = false;
+                                targetCanvas = null;
+                            } else {
+                                String[] p = body.split(" ");
+                                if (p.length >= 5 && p[0].equals(targetId)) {
+                                    targetCanvas = view.selectTarget(view.discard, body);
+                                    inTarget = targetCanvas != null && targetCanvas != view.discard;
+                                    if (inTarget) flushed = true;
+                                } else {
+                                    inTarget = false;
+                                    targetCanvas = null;
+                                }
+                            }
+                        } else if (line.startsWith("F")) {
+                            view.selectFont(line.length() > 2 ? line.substring(2) : "");
+                        } else if (line.startsWith("B ")) {
+                            view.setBlendMode((int) l(line.substring(2).trim()));
+                        } else if (inTarget && targetCanvas != null) {
+                            if (line.startsWith("S ")) {
+                                if (view.pushClip(targetCanvas, line.substring(2))) clipDepth++;
+                            } else if ("E".equals(line)) {
+                                if (clipDepth > 0) {
+                                    targetCanvas.restore();
+                                    clipDepth--;
+                                }
+                            } else if (!line.startsWith("D ")) {
+                                view.drawLineOfFrame(targetCanvas, targetCanvas, line);
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            } finally {
+                while (clipDepth > 0 && targetCanvas != null) {
+                    targetCanvas.restore();
+                    clipDepth--;
+                }
+                view.setBlendMode(0);
+                view.selectFont("");
+            }
+        }
+        return flushed;
     }
 
     private boolean pushClip(Canvas canvas, String body) {
