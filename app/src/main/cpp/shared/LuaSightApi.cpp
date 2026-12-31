@@ -15,6 +15,8 @@
 #include "lua.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -174,6 +176,42 @@ int ProcessLineOfSight(lua_State* L) {
     return 11;
 }
 
+namespace {
+struct LosCacheEntry {
+    bool valid = false;
+    bool result = false;
+    int32_t sx = 0, sy = 0, sz = 0, ex = 0, ey = 0, ez = 0;
+    uint32_t flagBits = 0;
+    uint32_t ignored = 0;
+    std::chrono::steady_clock::time_point timestamp{};
+};
+
+std::array<LosCacheEntry, 256> g_losCache{};
+std::chrono::steady_clock::time_point g_losWindowStart{};
+int g_losWindowCalls = 0;
+int64_t g_losWindowUs = 0;
+std::chrono::steady_clock::time_point g_losLastDiag{};
+int g_losSuppressed = 0;
+
+uint32_t HashLosKey(int32_t sx, int32_t sy, int32_t sz, int32_t ex, int32_t ey, int32_t ez,
+                    uint32_t flags, uint32_t ignored) {
+    uint32_t h = 2166136261u;
+    auto mix = [&h](uint32_t v) {
+        h ^= v;
+        h *= 16777619u;
+    };
+    mix(static_cast<uint32_t>(sx));
+    mix(static_cast<uint32_t>(sy));
+    mix(static_cast<uint32_t>(sz));
+    mix(static_cast<uint32_t>(ex));
+    mix(static_cast<uint32_t>(ey));
+    mix(static_cast<uint32_t>(ez));
+    mix(flags);
+    mix(ignored);
+    return h;
+}
+}  // namespace
+
 int IsLineOfSightClear(lua_State* L) {
     // CLuaWorldDefs::IsLineOfSightClear (CLuaWorldDefs.cpp 1087-1135).
     float sx = 0.f, sy = 0.f, sz = 0.f, ex = 0.f, ey = 0.f, ez = 0.f;
@@ -202,8 +240,73 @@ int IsLineOfSightClear(lua_State* L) {
     flags.ignoreCameraObjects = ReadBoolDefault(L, 13, false);
     flags.ignoredElement = ignoredId;
 
+    const bool isVerticalSky =
+        std::fabs(ex - sx) < 0.1f && std::fabs(ey - sy) < 0.1f && (ez - sz) > 8.0f;
+    const float invCell = isVerticalSky ? 0.5f : 2.0f;  // 2.0m for vertical sky checks, 0.5m otherwise
+    const auto ttl = isVerticalSky ? std::chrono::milliseconds(500)
+                                   : std::chrono::milliseconds(150);
+    const int32_t qsx = static_cast<int32_t>(std::floor(sx * invCell));
+    const int32_t qsy = static_cast<int32_t>(std::floor(sy * invCell));
+    const int32_t qsz = static_cast<int32_t>(std::floor(sz * invCell));
+    const int32_t qex = static_cast<int32_t>(std::floor(ex * invCell));
+    const int32_t qey = static_cast<int32_t>(std::floor(ey * invCell));
+    const int32_t qez = static_cast<int32_t>(std::floor(ez * invCell));
+    const uint32_t flagBits =
+        (flags.buildings ? 1u : 0u) | (flags.vehicles ? 2u : 0u) |
+        (flags.peds ? 4u : 0u) | (flags.objects ? 8u : 0u) |
+        (flags.dummies ? 16u : 0u) | (flags.seeThrough ? 32u : 0u) |
+        (flags.ignoreCameraObjects ? 64u : 0u) | (isVerticalSky ? 128u : 0u);
+    const uint32_t hash = HashLosKey(qsx, qsy, qsz, qex, qey, qez, flagBits, ignoredId);
+    LosCacheEntry& entry = g_losCache[hash & (g_losCache.size() - 1)];
+    const bool sameKey = entry.valid && entry.sx == qsx && entry.sy == qsy && entry.sz == qsz &&
+                         entry.ex == qex && entry.ey == qey && entry.ez == qez &&
+                         entry.flagBits == flagBits && entry.ignored == ignoredId;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (sameKey && (now - entry.timestamp) < ttl) {
+        lua_pushboolean(L, entry.result ? 1 : 0);
+        return 1;
+    }
+
+    if ((now - g_losWindowStart) >= std::chrono::milliseconds(16)) {
+        g_losWindowStart = now;
+        g_losWindowCalls = 0;
+        g_losWindowUs = 0;
+    }
+    if (g_losWindowCalls >= 6 || g_losWindowUs >= 4000) {
+        ++g_losSuppressed;
+        if (g_losLastDiag.time_since_epoch().count() == 0 ||
+            (now - g_losLastDiag) >= std::chrono::seconds(5)) {
+            g_losLastDiag = now;
+            LUA_LOGI("DIAG isLineOfSightClear: throttled %d calls (frame calls=%d us=%lld)",
+                     g_losSuppressed, g_losWindowCalls, static_cast<long long>(g_losWindowUs));
+            g_losSuppressed = 0;
+        }
+        lua_pushboolean(L, sameKey && entry.result ? 1 : 0);
+        return 1;
+    }
+
     bool clear = false;
-    if (!Game::IsLineOfSightClear(sx, sy, sz, ex, ey, ez, flags, clear)) return Fail(L);
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = Game::IsLineOfSightClear(sx, sy, sz, ex, ey, ez, flags, clear);
+    const auto elapsedUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    ++g_losWindowCalls;
+    g_losWindowUs += elapsedUs;
+    if (!ok) return Fail(L);
+
+    entry.valid = true;
+    entry.result = clear;
+    entry.sx = qsx;
+    entry.sy = qsy;
+    entry.sz = qsz;
+    entry.ex = qex;
+    entry.ey = qey;
+    entry.ez = qez;
+    entry.flagBits = flagBits;
+    entry.ignored = ignoredId;
+    entry.timestamp = now;
+
     lua_pushboolean(L, clear ? 1 : 0);
     return 1;
 }

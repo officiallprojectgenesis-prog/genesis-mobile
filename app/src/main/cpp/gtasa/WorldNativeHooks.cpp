@@ -408,8 +408,18 @@ struct RemovedNativeEntity {
     uint8_t areaCode = 0;
 };
 
+struct WorldModelRemovalRule {
+    uint16_t model = 0;
+    float radius = 0.f;
+    float x = 0.f;
+    float y = 0.f;
+    float z = 0.f;
+    int8_t interior = -1;
+};
+
 std::mutex g_removedMutex;
 std::vector<RemovedNativeEntity> g_removedEntities;
+std::vector<WorldModelRemovalRule> g_removalRules;
 
 template <typename T>
 T ResolveAny(void* handle, std::initializer_list<const char*> names) {
@@ -603,39 +613,73 @@ bool NativeGetGarageGeometry(int garageId, float pos[3], float sizeWDH[3], float
     return std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
 }
 
+int ApplyRemovalRulesLocked(const std::vector<WorldModelRemovalRule>& rules) {
+    if (!g_worldRemove || rules.empty()) return 0;
+    int removed = 0;
+    const int poolIndices[2] = {0, 3};  // buildings, dummies
+    for (int poolIdx : poolIndices) {
+        if (!g_pools[poolIdx]) continue;
+        NativePoolHeader* pool = *g_pools[poolIdx];
+        if (!pool || !pool->objects || !pool->byteMap || pool->size <= 0 || pool->size > 200000) continue;
+        auto* base = reinterpret_cast<uint8_t*>(pool->objects);
+        for (int32_t i = 0; i < pool->size; ++i) {
+            if ((pool->byteMap[i] & 0x80u) != 0) continue;
+            uint8_t* ent = base + static_cast<size_t>(i) * kBuildingOrDummyStride;
+            int16_t entModel = 0;
+            std::memcpy(&entModel, ent + kEntityModelIdOff, sizeof(entModel));
+            if (entModel < 0) continue;
+            const uint16_t uModel = static_cast<uint16_t>(entModel);
+            const uint8_t areaCode = ent[kEntityAreaCodeOff];
+            float ex = 0.f, ey = 0.f, ez = 0.f;
+            bool posRead = false;
+            bool matched = false;
+            for (const auto& rule : rules) {
+                if (rule.model != uModel) continue;
+                if (rule.interior >= 0 && static_cast<int>(areaCode) != static_cast<int>(rule.interior)) continue;
+                if (!posRead) {
+                    if (!ReadEntityPosition(ent, ex, ey, ez)) break;
+                    posRead = true;
+                }
+                if (MatchesRemovalSphere(ex, ey, ez, rule.x, rule.y, rule.z, rule.radius)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) continue;
+            const bool alreadyRemoved = std::any_of(
+                g_removedEntities.begin(), g_removedEntities.end(),
+                [ent](const RemovedNativeEntity& e) { return e.entity == ent; });
+            if (alreadyRemoved) continue;
+            g_worldRemove(ent);
+            if (g_entityDeleteRw) g_entityDeleteRw(ent);
+            g_removedEntities.push_back(RemovedNativeEntity{ent, uModel, ex, ey, ez, areaCode});
+            ++removed;
+        }
+    }
+    return removed;
+}
+
 int NativeRemoveWorldModel(uint16_t model, float radius, float x, float y, float z, int8_t interior) {
     if (!g_worldRemove || (!g_pools[0] && !g_pools[3])) return -1;
     if (radius < 0.f || !std::isfinite(radius)) return 0;
-    int removed = 0;
-    const bool ran = GameTasks::Run([&]() {
-        const int poolIndices[2] = {0, 3};  // buildings, dummies
+    const WorldModelRemovalRule rule{model, radius, x, y, z, interior};
+    {
         std::lock_guard<std::mutex> lock(g_removedMutex);
-        for (int poolIdx : poolIndices) {
-            if (!g_pools[poolIdx]) continue;
-            NativePoolHeader* pool = *g_pools[poolIdx];
-            if (!pool || !pool->objects || !pool->byteMap || pool->size <= 0 || pool->size > 200000) continue;
-            auto* base = reinterpret_cast<uint8_t*>(pool->objects);
-            for (int32_t i = 0; i < pool->size; ++i) {
-                if ((pool->byteMap[i] & 0x80u) != 0) continue;
-                uint8_t* ent = base + static_cast<size_t>(i) * kBuildingOrDummyStride;
-                int16_t entModel = 0;
-                std::memcpy(&entModel, ent + kEntityModelIdOff, sizeof(entModel));
-                if (entModel < 0 || static_cast<uint16_t>(entModel) != model) continue;
-                const uint8_t areaCode = ent[kEntityAreaCodeOff];
-                if (interior >= 0 && static_cast<int>(areaCode) != static_cast<int>(interior)) continue;
-                float ex = 0.f, ey = 0.f, ez = 0.f;
-                if (!ReadEntityPosition(ent, ex, ey, ez)) continue;
-                if (!MatchesRemovalSphere(ex, ey, ez, x, y, z, radius)) continue;
-                const bool alreadyRemoved = std::any_of(
-                    g_removedEntities.begin(), g_removedEntities.end(),
-                    [ent](const RemovedNativeEntity& e) { return e.entity == ent; });
-                if (alreadyRemoved) continue;
-                g_worldRemove(ent);
-                if (g_entityDeleteRw) g_entityDeleteRw(ent);
-                g_removedEntities.push_back(RemovedNativeEntity{ent, model, ex, ey, ez, areaCode});
-                ++removed;
-            }
+        const bool exists = std::any_of(
+            g_removalRules.begin(), g_removalRules.end(),
+            [&rule](const WorldModelRemovalRule& r) {
+                return r.model == rule.model && r.interior == rule.interior &&
+                       r.radius == rule.radius && r.x == rule.x && r.y == rule.y && r.z == rule.z;
+            });
+        if (!exists && g_removalRules.size() < 256) {
+            g_removalRules.push_back(rule);
         }
+    }
+    int removed = 0;
+    const std::vector<WorldModelRemovalRule> single{rule};
+    const bool ran = GameTasks::Run([&]() {
+        std::lock_guard<std::mutex> lock(g_removedMutex);
+        removed = ApplyRemovalRulesLocked(single);
     });
     static int removeLogCount = 0;
     if (removeLogCount < 40) {
@@ -652,6 +696,15 @@ int NativeRestoreWorldModel(uint16_t model, float radius, float x, float y, floa
     int restored = 0;
     const bool ran = GameTasks::Run([&]() {
         std::lock_guard<std::mutex> lock(g_removedMutex);
+        for (auto it = g_removalRules.begin(); it != g_removalRules.end();) {
+            const bool modelMatch = (it->model == model);
+            const bool intMatch = (interior < 0 || it->interior == interior);
+            if (modelMatch && intMatch && MatchesRemovalSphere(it->x, it->y, it->z, x, y, z, radius)) {
+                it = g_removalRules.erase(it);
+            } else {
+                ++it;
+            }
+        }
         for (auto it = g_removedEntities.begin(); it != g_removedEntities.end();) {
             const bool modelMatch = (it->model == model);
             const bool intMatch = (interior < 0 || static_cast<int>(it->areaCode) == static_cast<int>(interior));
@@ -672,6 +725,7 @@ int NativeRestoreAllWorldModels() {
     int restored = 0;
     const bool ran = GameTasks::Run([&]() {
         std::lock_guard<std::mutex> lock(g_removedMutex);
+        g_removalRules.clear();
         for (const auto& entry : g_removedEntities) {
             if (entry.entity) {
                 g_worldAdd(entry.entity);
@@ -3071,6 +3125,19 @@ void InstallWorldNativeHooks(void* gtasaHandle) {
         g_createSwatRope ? 1 : 0, g_testSphere ? 1 : 0,
         (g_worldRemove && g_worldAdd) ? 1 : 0, g_garages ? 1 : 0,
         g_fx ? fxCount : 0);
+}
+
+void TickWorldModelRemovals() {
+    static uint32_t s_frame = 0;
+    if ((++s_frame % 60) != 0) return;
+    if (!g_worldRemove || (!g_pools[0] && !g_pools[3])) return;
+    std::lock_guard<std::mutex> lock(g_removedMutex);
+    if (g_removalRules.empty()) return;
+    const int removed = ApplyRemovalRulesLocked(g_removalRules);
+    if (removed > 0) {
+        WORLD_HOOK_LOGI("RemoveWorldModel[deferred]: rules=%zu removed=%d total=%zu",
+                        g_removalRules.size(), removed, g_removedEntities.size());
+    }
 }
 
 }  // namespace WorldRPG::Gta
