@@ -120,6 +120,15 @@ std::shared_ptr<Program> Create(const std::string& original,const std::map<std::
     }
     const std::string sizeParameter=effect.firstTexture;
     std::string source=effect.hlsl;
+    const char* defaultVertex=R"(
+struct MobileVertex { float3 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
+struct MobileOutput { float4 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
+MobileOutput MobileDefaultVS(MobileVertex input) {
+ MobileOutput output; output.Position=mul(float4(input.Position,1),gWorldViewProjection);
+ output.TexCoord=input.TexCoord; output.Color=input.Color; return output;
+}
+)";
+    source+=defaultVertex;
     auto ensureGlobal = [&](const char* typeDecl, const char* ident) {
         const std::regex refRe(std::string("\\b") + ident + "\\b");
         if (!std::regex_search(source, refRe)) return;
@@ -143,15 +152,6 @@ std::shared_ptr<Program> Create(const std::string& original,const std::map<std::
     ensureGlobal("float", "gFogStart");
     ensureGlobal("float", "gFogEnd");
     ensureGlobal("float4", "gFogColor");
-    const char* defaultVertex=R"(
-struct MobileVertex { float3 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
-struct MobileOutput { float4 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
-MobileOutput MobileDefaultVS(MobileVertex input) {
- MobileOutput output; output.Position=mul(float4(input.Position,1),gWorldViewProjection);
- output.TexCoord=input.TexCoord; output.Color=input.Color; return output;
-}
-)";
-    source+=defaultVertex;
     Context context;
     if (!context.valid) { diagnostic="EGL shader context unavailable"; return {}; }
     for (const auto& candidate:effect.techniques) {
