@@ -528,6 +528,10 @@ void TickWorldShaderReplacements() {
         WSH_LOGI("Status: captured=%zu replaced=%d active=%d",
                  captured, g_loggedPatchedCount.load(std::memory_order_relaxed),
                  WorldShaders::Active() ? 1 : 0);
+        if (captured >= 100 && captured <= 600) {
+            const std::string summary = WorldShaders::DebugSummary();
+            WSH_LOGI("MatchSummary: %s", summary.c_str());
+        }
     }
 }
 

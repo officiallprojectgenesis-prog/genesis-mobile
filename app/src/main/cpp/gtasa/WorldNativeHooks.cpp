@@ -144,6 +144,7 @@ CreateSwatRopeFn g_createSwatRope = nullptr;
 TestSphereFn g_testSphere = nullptr;
 WorldEntityFn g_worldRemove = nullptr;
 WorldEntityFn g_worldAdd = nullptr;
+WorldEntityFn g_entityDeleteRw = nullptr;
 uint8_t* g_worldPlayers = nullptr;  // CWorld::Players[0] (CPlayerInfo: +0xF0 m_nMoney, +0xF4 m_nDisplayMoney)
 PedGetBonePositionFn g_pedGetBonePosition = nullptr;
 EntityUpdateRpHAnimFn g_entityUpdateRpHAnim = nullptr;
@@ -630,11 +631,18 @@ int NativeRemoveWorldModel(uint16_t model, float radius, float x, float y, float
                     [ent](const RemovedNativeEntity& e) { return e.entity == ent; });
                 if (alreadyRemoved) continue;
                 g_worldRemove(ent);
+                if (g_entityDeleteRw) g_entityDeleteRw(ent);
                 g_removedEntities.push_back(RemovedNativeEntity{ent, model, ex, ey, ez, areaCode});
                 ++removed;
             }
         }
     });
+    static int removeLogCount = 0;
+    if (removeLogCount < 40) {
+        ++removeLogCount;
+        WORLD_HOOK_LOGI("RemoveWorldModel: model=%u r=%.1f pos=(%.0f,%.0f,%.0f) int=%d ran=%d removed=%d",
+                static_cast<unsigned>(model), radius, x, y, z, static_cast<int>(interior), ran ? 1 : 0, removed);
+    }
     return ran ? removed : 0;
 }
 
@@ -2753,6 +2761,7 @@ void InstallWorldNativeHooks(void* gtasaHandle) {
     });
     g_worldRemove = ResolveAny<WorldEntityFn>(g_lib, {"_ZN6CWorld6RemoveEP7CEntity"});
     g_worldAdd = ResolveAny<WorldEntityFn>(g_lib, {"_ZN6CWorld3AddEP7CEntity"});
+    g_entityDeleteRw = ResolveAny<WorldEntityFn>(g_lib, {"_ZN7CEntity14DeleteRwObjectEv"});
     g_garages = reinterpret_cast<uint8_t*>(dlsym(g_lib, "_ZN8CGarages8aGaragesE"));
     g_numGarages = reinterpret_cast<int32_t*>(dlsym(g_lib, "_ZN8CGarages10NumGaragesE"));
     g_garageOpen = ResolveAny<GarageMethodFn>(g_lib, {"_ZN7CGarage15OpenThisGarageEv"});

@@ -59,6 +59,8 @@ Layers ResolveAnyEntity(const std::string& textureName, int entityType);
 bool Active();
 // Changes whenever a match is added or removed (renderer caches).
 uint64_t Revision();
+// Compact diagnostic summary of registered (shader, entity, pattern) matches.
+std::string DebugSummary();
 void Reset();
 
 }  // namespace WorldRPG::WorldShaders
