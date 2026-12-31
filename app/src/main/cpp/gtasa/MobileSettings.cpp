@@ -4,6 +4,7 @@
 #include <cstring>
 
 #ifdef __ANDROID__
+#include <android/log.h>
 #include <dlfcn.h>
 #endif
 
@@ -16,6 +17,8 @@ constexpr std::size_t kValue = 0x10;
 constexpr std::size_t kMin = 0x18;
 constexpr std::size_t kMax = 0x1c;
 
+std::int32_t ReadInt(const std::uint8_t* at);
+
 std::uint8_t* Table() {
 #ifdef __ANDROID__
     static std::uint8_t* table = nullptr;
@@ -23,6 +26,22 @@ std::uint8_t* Table() {
     void* handle = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
     if (!handle) return nullptr;
     table = static_cast<std::uint8_t*>(dlsym(handle, "_ZN14MobileSettings8settingsE"));
+    if (table) {
+        static bool dumped = false;
+        if (!dumped) {
+            dumped = true;
+            for (int i = 0; i < kMobileSettingCount; ++i) {
+                const std::uint8_t* e = table + static_cast<std::size_t>(i) * kEntrySize;
+                const std::int32_t v = ReadInt(e + kValue);
+                const std::int32_t mn = ReadInt(e + kMin);
+                const std::int32_t mx = ReadInt(e + kMax);
+                if (mx >= 1 && mx <= 3) {
+                    __android_log_print(ANDROID_LOG_INFO, "WorldRPGNeon",
+                                        "MobileSetting[%d]: val=%d range=%d..%d", i, v, mn, mx);
+                }
+            }
+        }
+    }
     return table;
 #else
     return nullptr;

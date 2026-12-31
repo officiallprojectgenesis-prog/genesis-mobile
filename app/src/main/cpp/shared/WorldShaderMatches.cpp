@@ -221,28 +221,29 @@ std::string DebugSummary() {
     std::lock_guard<std::mutex> lock(g_mutex);
     std::string out = "pairs=" + std::to_string(g_pairs.size()) + " shaders=" + std::to_string(g_shaders.size()) + " entities=" + std::to_string(g_knownEntities.size());
     size_t entityPairs = 0;
-    size_t shown = 0;
-    std::string interesting;
+    size_t shownEnt = 0;
+    size_t shownPlate = 0;
+    std::string entList;
+    std::string plateList;
     for (const auto& [key, pair] : g_pairs) {
         if (key.second != 0) ++entityPairs;
         for (const auto& t : pair.chain.list) {
             if (!t.additive) continue;
-            const bool interestingPat =
-                key.second != 0 ||
-                t.match.find("plate") != std::string::npos ||
-                t.match.find("nom") != std::string::npos ||
-                t.match.find("num") != std::string::npos ||
-                t.match.find("lic") != std::string::npos ||
-                t.match.find("car") != std::string::npos ||
-                t.match.find("sign") != std::string::npos;
-            if (interestingPat && shown < 20) {
-                ++shown;
-                interesting += " [" + std::to_string(key.first) + "/e" + std::to_string(key.second) + ":" + t.match + "]";
+            if (key.second != 0 && shownEnt < 16) {
+                ++shownEnt;
+                entList += " [" + std::to_string(key.first) + "/e" + std::to_string(key.second) + ":" + t.match + "]";
+            } else if (key.second == 0 && shownPlate < 8 &&
+                       (t.match.find("plate") != std::string::npos ||
+                        t.match.find("nom") != std::string::npos ||
+                        t.match.find("lic") != std::string::npos)) {
+                ++shownPlate;
+                plateList += " [" + std::to_string(key.first) + "/e0:" + t.match + "]";
             }
         }
     }
     out += " entityPairs=" + std::to_string(entityPairs);
-    if (!interesting.empty()) out += interesting;
+    if (!entList.empty()) out += entList;
+    if (!plateList.empty()) out += plateList;
     return out;
 }
 

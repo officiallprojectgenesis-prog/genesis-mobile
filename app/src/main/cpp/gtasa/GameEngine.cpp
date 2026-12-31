@@ -4539,7 +4539,7 @@ static void ApplyLocalPedRpcs() {
         const auto previous = static_cast<const unsigned char*>(ped)[0x4B];
         static RemoteBody localArea;
         ApplyPedInterior(ped, localArea, static_cast<uint8_t>(interior));
-        if (g_currentArea && *g_currentArea == previous) *g_currentArea = interior;
+        if (g_currentArea) *g_currentArea = interior;
     }
     if (const int frozen = g_pendingLocalFrozen.exchange(-1); frozen >= 0) {
         // CElementRPCs::SetElementFrozen (CElementRPCs.cpp:697-728) -> CPhysicalSA::SetFrozen.
