@@ -985,8 +985,17 @@ int DxGetTexturePixels(lua_State* L) {
             }
         }
     }
-    if (surface != 0 || !WorldRPG::JniBridge::LoadPixels(texture->file, argb, fullWidth, fullHeight) ||
-        x + width > fullWidth || y + height > fullHeight) {
+    const bool loadOk = (surface == 0) &&
+                        WorldRPG::JniBridge::LoadPixels(texture->file, argb, fullWidth, fullHeight);
+    if (texture->renderTarget && texture->width >= 128) {
+        static int rtLogCount = 0;
+        if (rtLogCount++ < 12) {
+            LUA_LOGI("DIAG PlateRT: id=%u target=%s req=%ux%u loadOk=%d got=%ux%u",
+                     static_cast<unsigned>(texture->id), texture->file.c_str(),
+                     texture->width, texture->height, loadOk ? 1 : 0, fullWidth, fullHeight);
+        }
+    }
+    if (!loadOk || x + width > fullWidth || y + height > fullHeight) {
         lua_pushboolean(L, 0);
         return 1;
     }

@@ -164,8 +164,14 @@ int ValueLua(lua_State* L) {
             return Result(L,false);
         }
         if(isDynamic) {
-            static int logDynOk=0;
-            if(logDynOk<12){++logDynOk;LUA_LOGI("WorldShader: dxSetShaderValue(%s) dynamic source='%s' (%ux%u)",name.c_str(),source.c_str(),image.width,image.height);}
+            const uint32_t shaderId=Script::ElementIdOf(L,1);
+            if(image.width>=64 || image.height>=64) {
+                static int logDynLarge=0;
+                if(logDynLarge<16){++logDynLarge;LUA_LOGI("WorldShader: dxSetShaderValue(%s) shader=%u dynamic-large source='%s' (%ux%u)",name.c_str(),shaderId,source.c_str(),image.width,image.height);}
+            } else {
+                static int logDynOk=0;
+                if(logDynOk<6){++logDynOk;LUA_LOGI("WorldShader: dxSetShaderValue(%s) shader=%u dynamic source='%s' (%ux%u)",name.c_str(),shaderId,source.c_str(),image.width,image.height);}
+            }
         }
         uint64_t hash=1469598103934665603ULL ^ (uint64_t(image.width)<<32) ^ image.height;
         const size_t step=image.pixels.size()>256 ? image.pixels.size()/256 : 1;

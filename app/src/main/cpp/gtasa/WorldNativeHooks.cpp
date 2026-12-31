@@ -5,6 +5,7 @@
 #include "../hook/MemoryPatcher.h"
 #include "WorldObjects.h"
 #include "../shared/EngineWorld.h"
+#include "../shared/EngineModelLoader.h"
 #include "../shared/ServerWorld.h"
 #include "../shared/WorldNativeBridge.h"
 
@@ -3125,6 +3126,53 @@ void InstallWorldNativeHooks(void* gtasaHandle) {
         g_createSwatRope ? 1 : 0, g_testSphere ? 1 : 0,
         (g_worldRemove && g_worldAdd) ? 1 : 0, g_garages ? 1 : 0,
         g_fx ? fxCount : 0);
+
+    // Map custom vehicle models (>=612) to their parent GTA model ID during
+    // CAEVehicleAudioEntity::Initialise so they get real engine/horn audio instead of bicycle bell.
+    using VehAudioInitFn = void (*)(void*, void*);
+    static VehAudioInitFn s_origVehAudioInit = nullptr;
+    static Hook::MemoryPatcher s_vehAudioPatcher;
+    if (!s_origVehAudioInit) {
+        void* sym = dlsym(g_lib, "_ZN21CAEVehicleAudioEntity10InitialiseEP7CEntity");
+        if (sym) {
+            auto hookFn = [](void* self, void* entity) {
+                int16_t* modelPtr = nullptr;
+                int16_t savedModel = -1;
+                if (entity) {
+                    modelPtr = reinterpret_cast<int16_t*>(static_cast<uint8_t*>(entity) + kEntityModelIdOff);
+                    const int16_t cur = *modelPtr;
+                    if (cur >= 612) {
+                        const int parent = WorldRPG::Script::NativeCustomModelParent(cur);
+                        if (parent >= 400 && parent <= 611) {
+                            savedModel = cur;
+                            *modelPtr = static_cast<int16_t>(parent);
+                            static int logCount = 0;
+                            if (logCount < 16) {
+                                ++logCount;
+                                WORLD_HOOK_LOGI("VehAudio: mapped custom vehicle model %d -> parent %d",
+                                                static_cast<int>(cur), parent);
+                            }
+                        }
+                    }
+                }
+                if (s_origVehAudioInit) s_origVehAudioInit(self, entity);
+                if (modelPtr && savedModel >= 0) {
+                    *modelPtr = savedModel;
+                }
+            };
+            const auto res = s_vehAudioPatcher.installHook(
+                reinterpret_cast<uintptr_t>(sym),
+                reinterpret_cast<uintptr_t>(static_cast<VehAudioInitFn>(hookFn)));
+            if (res.success && res.trampolineAddress) {
+                s_origVehAudioInit = reinterpret_cast<VehAudioInitFn>(res.trampolineAddress);
+                WORLD_HOOK_LOGI("VehAudio: hooked CAEVehicleAudioEntity::Initialise at %p", sym);
+            } else {
+                WORLD_HOOK_LOGI("VehAudio: installHook failed for CAEVehicleAudioEntity::Initialise at %p", sym);
+            }
+        } else {
+            WORLD_HOOK_LOGI("VehAudio: symbol _ZN21CAEVehicleAudioEntity10InitialiseEP7CEntity not found");
+        }
+    }
 }
 
 void TickWorldModelRemovals() {
