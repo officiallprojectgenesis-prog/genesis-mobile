@@ -19,6 +19,13 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define WSR_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "WorldRPG_WorldShader", __VA_ARGS__)
+#else
+#define WSR_LOGE(...) ((void)0)
+#endif
+
 namespace WorldRPG::WorldShaderRuntime {
 namespace {
 
@@ -119,6 +126,10 @@ GLuint CompileStage(GLenum type, const std::string& src) {
     GLint ok = 0;
     glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
     if (!ok) {
+        char log[1024]{};
+        GLsizei len = 0;
+        glGetShaderInfoLog(sh, sizeof(log) - 1, &len, log);
+        WSR_LOGE("GLSL %s compile failed: %s", type == GL_VERTEX_SHADER ? "VS" : "FS", len > 0 ? log : "(no log)");
         glDeleteShader(sh);
         return 0;
     }
@@ -153,6 +164,10 @@ CachedPass CompilePass(const FxWorld::Effect& effect, const FxWorld::Pass& pass,
     GLint linked = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &linked);
     if (!linked) {
+        char log[1024]{};
+        GLsizei len = 0;
+        glGetProgramInfoLog(prog, sizeof(log) - 1, &len, log);
+        WSR_LOGE("GLSL program link failed: %s", len > 0 ? log : "(no log)");
         glDeleteProgram(prog);
         cp.failed = true;
         return cp;
@@ -264,7 +279,14 @@ GLuint EnsureScriptTexture(CachedShader& cached,
     auto& entry = cached.textures[texKey];
     if (!entry.texId) glGenTextures(1, &entry.texId);
     glBindTexture(GL_TEXTURE_2D, entry.texId);
-    if (entry.revision != snap.revision || entry.width != texIt->second.width || entry.height != texIt->second.height) {
+    const bool wantsMipmaps = state.minFilter == GL_NEAREST_MIPMAP_NEAREST ||
+                              state.minFilter == GL_LINEAR_MIPMAP_NEAREST ||
+                              state.minFilter == GL_NEAREST_MIPMAP_LINEAR ||
+                              state.minFilter == GL_LINEAR_MIPMAP_LINEAR;
+    const bool uploaded = entry.revision != snap.revision ||
+                          entry.width != texIt->second.width ||
+                          entry.height != texIt->second.height;
+    if (uploaded) {
         const DxShader::Image& img = texIt->second;
         std::vector<uint8_t> rgba(static_cast<size_t>(img.width) * img.height * 4, 0);
         for (size_t i = 0; i < img.pixels.size() && i < static_cast<size_t>(img.width) * img.height; ++i) {
@@ -274,16 +296,29 @@ GLuint EnsureScriptTexture(CachedShader& cached,
             rgba[i * 4 + 2] = static_cast<uint8_t>(argb & 0xFFu);
             rgba[i * 4 + 3] = static_cast<uint8_t>((argb >> 24) & 0xFFu);
         }
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(img.width), static_cast<GLsizei>(img.height),
                      0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         entry.width = img.width;
         entry.height = img.height;
         entry.revision = snap.revision;
     }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, state.minFilter);
+    const bool potNow = (entry.width & (entry.width - 1)) == 0 && (entry.height & (entry.height - 1)) == 0;
+    if (uploaded && wantsMipmaps && potNow) {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    GLint minFilter = state.minFilter;
+    if (wantsMipmaps && !potNow) {
+        minFilter = (minFilter == GL_NEAREST_MIPMAP_NEAREST || minFilter == GL_NEAREST_MIPMAP_LINEAR)
+                        ? GL_NEAREST
+                        : GL_LINEAR;
+    }
+    const GLint wrapS = potNow ? state.wrapS : GL_CLAMP_TO_EDGE;
+    const GLint wrapT = potNow ? state.wrapT : GL_CLAMP_TO_EDGE;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, state.magFilter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, state.wrapS);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, state.wrapT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT);
     return entry.texId;
 }
 
@@ -360,7 +395,7 @@ int ExecuteShader(uint32_t shaderId,
             const GLint unit = static_cast<GLint>(s + 1);
             glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
             const GLuint texId = EnsureScriptTexture(cached, snap.effect->samplers[s].texture, snap, snap.effect->samplers[s].state);
-            glBindTexture(GL_TEXTURE_2D, texId);
+            glBindTexture(GL_TEXTURE_2D, texId ? texId : objectTexture);
             glUniform1i(loc, unit);
         }
         glActiveTexture(GL_TEXTURE0);
@@ -452,7 +487,10 @@ int DrawWithWorldShaders(const std::string& textureName,
     DrainPendingGlDeletes();
     if (!WorldShaders::Active() || !emitDrawCall) return 0;
 
-    const WorldShaders::Layers layers = WorldShaders::Resolve(textureName, entityId, entityType);
+    WorldShaders::Layers layers = WorldShaders::Resolve(textureName, entityId, entityType);
+    if (entityId == 0 && layers.base == 0 && layers.layers.empty()) {
+        layers = WorldShaders::ResolveAnyEntity(textureName, entityType);
+    }
     if (layers.base == 0 && layers.layers.empty()) return 0;
 
     // Save caller GLES2 state so GTA's renderer resumes cleanly after our passes.
@@ -486,7 +524,12 @@ int DrawWithWorldShaders(const std::string& textureName,
 
     int totalPasses = 0;
     if (layers.base != 0) {
-        totalPasses += ExecuteShader(layers.base, compressedUv, gtaProg, timeSeconds, objTex, uniformOverride, emitDrawCall);
+        const int basePasses = ExecuteShader(layers.base, compressedUv, gtaProg, timeSeconds, objTex, uniformOverride, emitDrawCall);
+        totalPasses += basePasses;
+        if (basePasses == 0) {
+            // Base shader failed to compile/link or has no world effect; fall back so geometry never vanishes.
+            emitDrawCall();
+        }
     } else if (!layers.layers.empty()) {
         // Layered shader draws on top of GTA's original pass.
         emitDrawCall();

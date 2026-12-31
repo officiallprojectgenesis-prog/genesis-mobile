@@ -58,12 +58,20 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
         return;
     }
     const std::string name = TextureName(g_currentTexture.load(std::memory_order_relaxed));
-    // entityId 0 = all-entities matches (per-entity context is not on the GLES draw path yet).
-    const WorldShaders::Layers layers = WorldShaders::Resolve(name, 0, WorldShaders::kAll);
+    // entityId 0 = all-entities matches first; fall back to per-entity matches (e.g. vehicle license plates)
+    // because the raw GLES draw hook does not carry an ElementID yet.
+    WorldShaders::Layers layers = WorldShaders::Resolve(name, 0, WorldShaders::kAll);
+    if (layers.base == 0 && layers.layers.empty()) {
+        layers = WorldShaders::ResolveAnyEntity(name, WorldShaders::kAll);
+    }
     if (layers.base == 0 && layers.layers.empty()) {
         if (!name.empty()) WorldShaderRuntime::RecordVisibleTexture(name);
         emit();
         return;
+    }
+    static std::atomic<int> g_loggedMatches{0};
+    if (g_loggedMatches.fetch_add(1, std::memory_order_relaxed) < 8) {
+        WSH_LOGI("Matched shader for tex='%s' base=%u layers=%zu", name.c_str(), layers.base, layers.layers.size());
     }
     WorldShaderRuntime::DrawWithWorldShaders(name, 0, WorldShaders::kAll, false, ShaderTimeSeconds(), 0,
                                              nullptr, emit);

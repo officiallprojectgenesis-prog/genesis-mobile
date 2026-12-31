@@ -2276,7 +2276,15 @@ static bool ApplyRemoteSeat(uint32_t pedId, const RemoteSeatRequest& req) {
         auto& api = Tasks();
         if (!ped || !api.findPlayerVehicle) return false;
         void* old = api.findPlayerVehicle(-1, false);
-        if (!req.seated) return !old || EjectLocalPedFrom(old);
+        if (!req.seated) {
+            if (!old) return true;
+            if (req.vehicleId != kNoVehicle) {
+                std::lock_guard lock(g_remoteMutex);
+                auto it = g_remoteCars.find(req.vehicleId);
+                if (it == g_remoteCars.end() || it->second.body != old) return true;
+            }
+            return EjectLocalPedFrom(old);
+        }
         void* car = nullptr;
         int model = 0;
     int spawnedModel = 0;
@@ -8979,6 +8987,23 @@ void NoteRemoteUnseat(uint32_t pedId) {
     req.seated = false;
     req.serial = ++g_seatSerial;
 }
+void NoteRemoteUnseatForVehicle(uint32_t pedId, uint32_t vehicleId) {
+    if (pedId == 0 || pedId == 0xFFFFFFFFu) return;
+    std::lock_guard<std::mutex> lock(g_remoteMutex);
+    RemoteSeatRequest& req = g_seatRequests[pedId];
+    if (auto it = g_remotePeds.find(pedId); it != g_remotePeds.end()) {
+        it->second.gangDriveby = false;
+        it->second.buttons = 0;
+        it->second.fire = false;
+        it->second.syncWeapon.aim = {};
+        ++it->second.weaponRevision;
+        ++it->second.aimRevision;
+    }
+    req.vehicleId = vehicleId;
+    req.seat = 0;
+    req.seated = false;
+    req.serial = ++g_seatSerial;
+}
 void NoteRemoteVehicleMotion(uint32_t id, float mx, float my, float mz, float tx, float ty, float tz) {
     if (id == 0 || id == 0xFFFFFFFFu) return;
     std::lock_guard<std::mutex> lock(g_remoteMutex);
@@ -9178,6 +9203,7 @@ void NoteRemoteVehicle(uint32_t, int, float, float, float, float) {}
 void NoteVehicleStartSync(uint32_t, const float*, const float*, const float*, const float*, float) {}
 void NoteRemoteSeat(uint32_t, uint32_t, uint8_t) {}
 void NoteRemoteUnseat(uint32_t) {}
+void NoteRemoteUnseatForVehicle(uint32_t, uint32_t) {}
 void NoteRemoteVehicleMotion(uint32_t, float, float, float, float, float, float) {}
 void NoteUnoccupiedVehicleSync(const VehicleSync::UnoccupiedUpdate&) {}
 void RpcSetVehiclePosition(uint32_t, float, float, float) {}

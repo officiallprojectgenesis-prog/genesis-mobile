@@ -51,6 +51,9 @@ std::vector<uint32_t> KnownEntities();
 // for an entity of entityType (one TypeMask bit). An entity with no matches of its
 // own uses the all-entities result.
 Layers Resolve(const std::string& textureName, uint32_t entity, int entityType);
+// Fallback for native draw paths that do not yet carry a per-entity ElementID (e.g. vehicle
+// license plate shaders applied to a specific vehicle element).
+Layers ResolveAnyEntity(const std::string& textureName, int entityType);
 
 // True while any match exists, so the renderer can skip the lookup.
 bool Active();

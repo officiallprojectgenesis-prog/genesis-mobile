@@ -331,6 +331,8 @@ void NoteVehicleStartSync(uint32_t id, const float pos[3], const float rot[3], c
 // through the desktop seat table (PassengerGameDoor).
 void NoteRemoteSeat(uint32_t pedId, uint32_t vehicleId, uint8_t seat);
 void NoteRemoteUnseat(uint32_t pedId);
+// Unseat only if the local player is still inside vehicleId (prevents stale packets from ejecting a player who entered a newer vehicle).
+void NoteRemoteUnseatForVehicle(uint32_t pedId, uint32_t vehicleId);
 // Driver block of PLAYER_VEHICLE_PURESYNC (packet 33): move speed and turn speed of a remote car. Applied once per packet
 // on the game thread (desktop CNetAPI::ReadVehiclePuresync, CClientVehicle::SetMoveSpeed / SetTurnSpeed).
 void NoteRemoteVehicleMotion(uint32_t id, float mx, float my, float mz, float tx, float ty, float tz);

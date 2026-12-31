@@ -190,6 +190,23 @@ Layers Resolve(const std::string& textureName, uint32_t entity, int entityType) 
     return Finalize(result);
 }
 
+Layers ResolveAnyEntity(const std::string& textureName, int entityType) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const std::string name = Lower(textureName);
+    Result result;
+    for (const auto& [key, pair] : g_pairs) {
+        if (key.second == 0) continue;
+        const ShaderInfo& info = g_shaders.at(key.first);
+        if (!(info.typeMask & entityType) || !pair.chain.IsAdditiveMatch(name)) continue;
+        if (!info.layered) {
+            if (!result.base.info || OrderLess(*result.base.info, info)) result.base = {&info, pair.appendLayers};
+        } else {
+            result.layers.push_back({&info, pair.appendLayers});
+        }
+    }
+    return Finalize(result);
+}
+
 bool Active() {
     std::lock_guard<std::mutex> lock(g_mutex);
     return !g_pairs.empty();

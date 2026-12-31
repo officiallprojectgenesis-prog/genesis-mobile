@@ -1344,17 +1344,20 @@ struct NeonJoinClient::Impl {
                 JOIN_LOGI("VehInOut: sent request_in ped=%u veh=%u", info.localPlayerId, ev.vehicleId);
             } else {
                 // Desktop RemoveFromVehicle before waiting for FELL_OFF_RETURN.
+                // Do NOT queue NoteRemoteUnseat here: WatchLocalVehicle only reports leave after GTA already moved
+                // the ped out, and an async EjectLocalPedFrom on the game thread races with re-entry and kicks the
+                // player back out of a vehicle they just entered.
                 RemoteVehicle::ClearMatchingSeat(info.localPlayerId, ev.vehicleId, ev.seat);
-                WorldRPG::Game::NoteRemoteUnseat(info.localPlayerId);
                 g_inOutPending = VehicleInOutPending::None;
                 g_inOutVehicle = ev.vehicleId;
                 JOIN_LOGI("VehInOut: sent notify_fell_off ped=%u veh=%u", info.localPlayerId, ev.vehicleId);
             }
         }
         // Pending REQUEST_IN but body left before NOTIFY_IN: VEHICLE_NOTIFY_IN_ABORT (CClientPed.cpp:10451-10464).
-        if (g_inOutPending == VehicleInOutPending::RequestIn) {
-            WorldRPG::Game::LocalCarState car{};
-            const bool bodyIn = WorldRPG::Game::CopyLocalCar(car) && car.vehicleId == g_inOutVehicle;
+        // Use LocalVehicleId() (not CopyLocalCar, which drops false on any single-frame SampleHostedCar hiccup)
+        // and wait a short grace window so transient enter-animation frames never trigger a self-eject abort.
+        if (g_inOutPending == VehicleInOutPending::RequestIn && NowMs() - g_inOutSinceMs >= 750) {
+            const bool bodyIn = WorldRPG::Game::LocalVehicleId() == g_inOutVehicle;
             if (!bodyIn) {
                 BitStreamWriter w;
                 w.Write(static_cast<uint8_t>(58));

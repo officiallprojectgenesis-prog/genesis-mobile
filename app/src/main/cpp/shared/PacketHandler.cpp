@@ -1809,7 +1809,7 @@ bool HandleVehicleInOut(const uint8_t* body, size_t length, size_t bits) {
         WorldRPG::Game::LocalCarState car;
         if (removed || (!WorldRPG::RemoteVehicle::FindOccupant(pedId, otherVehicle, otherSeat) &&
             WorldRPG::Game::CopyLocalCar(car) && car.vehicleId == vehicleId && car.seat == seat))
-            WorldRPG::Game::NoteRemoteUnseat(pedId);
+            WorldRPG::Game::NoteRemoteUnseatForVehicle(pedId, vehicleId);
     }
     switch (action) {
         case 0:  // REQUEST_IN_CONFIRMED: the server allows the entry, so send NOTIFY_IN (1)
@@ -1856,7 +1856,7 @@ bool HandleVehicleInOut(const uint8_t* body, size_t length, size_t bits) {
             if (WorldRPG::RemoteVehicle::FindOccupant(pedId, confirmedVehicle, confirmedSeat))
                 WorldRPG::Game::NoteRemoteSeat(pedId, confirmedVehicle, confirmedSeat);
             else if (WorldRPG::Game::CopyLocalCar(car) && car.vehicleId == vehicleId)
-                WorldRPG::Game::NoteRemoteUnseat(pedId);
+                WorldRPG::Game::NoteRemoteUnseatForVehicle(pedId, vehicleId);
             WorldRPG::Net::ClearVehicleInOutPending();
             break;
         }
