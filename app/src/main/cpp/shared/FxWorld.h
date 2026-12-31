@@ -51,6 +51,9 @@ struct Effect {
     std::vector<std::string> objectSamplers;
     // GTA values the programs read: (uniform in our GLSL, GTA's uniform of the same draw).
     std::vector<std::pair<std::string, std::string>> engineUniforms;
+    // True for fixed-function Texture[0] = gTexture passes (e.g. snowmod.fx / texreplace.fx):
+    // swap GL_TEXTURE0 directly and keep GTA's native shader, matrices, lighting and attributes.
+    bool isTextureReplace = false;
 };
 
 // Builds the first technique that translates. diagnostic says why none did.

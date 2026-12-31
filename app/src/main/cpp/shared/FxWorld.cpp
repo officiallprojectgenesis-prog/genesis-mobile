@@ -19,9 +19,9 @@ struct MtaWorldVertex { float3 Position:POSITION; float4 Diffuse:COLOR0; float2 
 struct MtaWorldOutput { float4 Position:POSITION; float4 Diffuse:COLOR0; float4 Specular:COLOR1; float2 TexCoord:TEXCOORD0; float2 TexCoord1:TEXCOORD1; };
 MtaWorldOutput MtaWorldVS(MtaWorldVertex v) {
     MtaWorldOutput o;
-    o.Position = mul(float4(v.Position, 1), gMtaWorldViewProjection);
+    o.Position = mul(float4(v.Position, 1.0), gMtaWorldViewProjection);
     o.Diffuse = v.Diffuse * gMtaMaterialDiffuse;
-    o.Specular = float4(0, 0, 0, 0);
+    o.Specular = float4(0.0, 0.0, 0.0, 0.0);
     o.TexCoord = v.TexCoord;
     o.TexCoord1 = v.TexCoord;
     return o;
@@ -294,6 +294,11 @@ bool Build(const Fx::Effect& effect, Effect& out, std::string& diagnostic) {
         for (auto& u : candidate.uniforms) {
             const auto found = defaults.find(u.key);
             if (found != defaults.end()) u.defaults = found->second;
+        }
+        if (candidate.passes.size() == 1 &&
+            candidate.samplers.size() == 1 &&
+            candidate.samplers[0].glsl == "__mta_ff_sampler0") {
+            candidate.isTextureReplace = true;
         }
         out = std::move(candidate);
         diagnostic.clear();

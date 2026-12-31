@@ -364,6 +364,22 @@ int ExecuteShader(uint32_t shaderId,
         cached.effectRevision = snap.revision;
     }
 
+    // Native fast path for fixed-function Texture[0] = gTexture shaders (snowmod.fx / texreplace.fx / plates):
+    // swap GL_TEXTURE0 to the script texture and keep GTA's own shader, matrices, lighting, fog and attributes.
+    if (snap.effect->isTextureReplace && !snap.effect->samplers.empty()) {
+        glActiveTexture(GL_TEXTURE0);
+        const GLuint texId = EnsureScriptTexture(cached, snap.effect->samplers[0].texture, snap, snap.effect->samplers[0].state);
+        if (!texId) {
+            return 0;
+        }
+        glBindTexture(GL_TEXTURE_2D, texId);
+        if (!snap.effect->passes.empty()) {
+            ApplyPassState(snap.effect->passes[0].state);
+        }
+        emitDrawCall();
+        return 1;
+    }
+
     auto& passVec = compressedUv ? cached.compressedPasses : cached.normalPasses;
     if (passVec.size() != snap.effect->passes.size()) {
         passVec.resize(snap.effect->passes.size());

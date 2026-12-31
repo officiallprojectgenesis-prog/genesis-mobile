@@ -45,6 +45,13 @@ float ShaderTimeSeconds() {
 
 void HookTextureSet(void* texture) {
     g_currentTexture.store(texture, std::memory_order_relaxed);
+    if (texture) {
+        static std::atomic<int> g_loggedTextures{0};
+        if (g_loggedTextures.fetch_add(1, std::memory_order_relaxed) < 5) {
+            const std::string texName = TextureName(texture);
+            WSH_LOGI("HookTextureSet seen tex='%s'", texName.c_str());
+        }
+    }
     if (g_origTextureSet) g_origTextureSet(texture);
 }
 

@@ -512,6 +512,13 @@ bool Translate(const std::string& hlsl, const std::string& entry, const Translat
     const size_t afterHeader = glsl.find('\n') + 1;
     const size_t afterExtension = glsl.compare(afterHeader, extension.size(), extension) == 0 ? afterHeader + extension.size() : afterHeader;
     glsl.insert(afterExtension, "precision highp int;\n");
+    if (!options.vertex && glsl.find("gl_FragData[1]") == std::string::npos) {
+        size_t pos = 0;
+        while ((pos = glsl.find("gl_FragData[0]", pos)) != std::string::npos) {
+            glsl.replace(pos, 14, "gl_FragColor");
+            pos += 12;
+        }
+    }
     return true;
 }
 
