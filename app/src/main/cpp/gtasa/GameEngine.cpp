@@ -2914,10 +2914,13 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
         void* draw = vtable[5];
         if (customUi) {
             // Hide every native GTA button widget (on-foot and in-vehicle) and the old touch joystick (167)
-            // while Project Genesis's custom multi-touch overlay is active. Leave camera/radar regions untouched.
+            // while Project Genesis's custom multi-touch overlay is active. For 160/161, zero only draw
+            // alpha so invisible camera-swipe handling stays alive if either region owns look input.
             if (draw == enterCarDraw || draw == btnDraw || draw == animBtnDraw || draw == hydraBtnDraw ||
                 i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 31 || i == 167 || i == 172) {
                 widget[0x59] = 0;
+                widget[0x58] = 0;
+            } else if (i == 160 || i == 161) {
                 widget[0x58] = 0;
             }
             continue;

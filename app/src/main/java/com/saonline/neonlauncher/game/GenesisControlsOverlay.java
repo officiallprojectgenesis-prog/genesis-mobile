@@ -3,9 +3,11 @@ package com.saonline.neonlauncher.game;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.util.SparseIntArray;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -13,8 +15,8 @@ import android.view.View;
 
 /**
  * Unified Project Genesis multi-touch controls overlay replacing native GTA SA Mobile buttons
- * both on foot and in vehicles. Rendered on a single lightweight Canvas with crisp vector icons,
- * dark-glass styling, and true multi-touch pointer tracking via Activity.dispatchTouchEvent().
+ * both on foot and in vehicles. Styled in the Project Genesis emerald-green dark-glass theme
+ * with custom vector icons (including Fist attack and Car enter/exit icons).
  */
 public final class GenesisControlsOverlay extends View {
     public interface Listener {
@@ -42,6 +44,15 @@ public final class GenesisControlsOverlay extends View {
     private static final int BTN_DUCK = 23;
     private static final int BTN_AIM = 24;
     private static final int BTN_CAR = 25;
+
+    // Project Genesis Emerald Theme
+    private static final int EMERALD_FILL = 0xCC10B981;
+    private static final int EMERALD_BRIGHT = 0xFF6EE7B7;
+    private static final int EMERALD_BORDER_IDLE = 0x7334D399;
+    private static final int EMERALD_GLOW = 0x3834D399;
+    private static final int DARK_GLASS_TOP = 0xB80E1B18;
+    private static final int DARK_GLASS_BOTTOM = 0xB808110F;
+    private static final int SHADOW_COLOR = 0x55000000;
 
     private static final class Control {
         final int id;
@@ -92,29 +103,29 @@ public final class GenesisControlsOverlay extends View {
     private boolean lastHb, lastHorn, lastExit;
     private boolean lastSprint, lastJump, lastAttack, lastDuck, lastAim;
 
-    // Controls
-    private final Control cSteerLeft = new Control(BTN_STEER_LEFT, false, 0xCC0EA5E9, 0xFF7DD3FC);
-    private final Control cSteerRight = new Control(BTN_STEER_RIGHT, false, 0xCC0EA5E9, 0xFF7DD3FC);
-    private final Control cGas = new Control(BTN_GAS, false, 0xCC10B981, 0xFF6EE7B7);
-    private final Control cBrake = new Control(BTN_BRAKE, false, 0xCCEF4444, 0xFFFCA5A5);
-    private final Control cHandbrake = new Control(BTN_HANDBRAKE, true, 0xCCF59E0B, 0xFFFCD34D);
-    private final Control cHorn = new Control(BTN_HORN, true, 0xCC38BDF8, 0xFFBAE6FD);
+    // Controls — all emerald green theme (red for brake/exit, amber for handbrake/crouch)
+    private final Control cSteerLeft = new Control(BTN_STEER_LEFT, false, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cSteerRight = new Control(BTN_STEER_RIGHT, false, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cGas = new Control(BTN_GAS, false, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cBrake = new Control(BTN_BRAKE, false, 0xCCDC2626, 0xFFFCA5A5);
+    private final Control cHandbrake = new Control(BTN_HANDBRAKE, true, 0xCCD97706, 0xFFFCD34D);
+    private final Control cHorn = new Control(BTN_HORN, true, EMERALD_FILL, EMERALD_BRIGHT);
     private final Control cExit = new Control(BTN_EXIT, false, 0xCCDC2626, 0xFFFCA5A5);
     private final Control[] vehicleControls = {
             cGas, cBrake, cSteerLeft, cSteerRight, cHandbrake, cHorn, cExit
     };
 
-    private final Control cFire = new Control(BTN_FIRE, true, 0xCCEF4444, 0xFFFCA5A5);
-    private final Control cJump = new Control(BTN_JUMP, true, 0xCC10B981, 0xFF6EE7B7);
-    private final Control cRun = new Control(BTN_RUN, true, 0xCC0EA5E9, 0xFF7DD3FC);
-    private final Control cDuck = new Control(BTN_DUCK, true, 0xCCF59E0B, 0xFFFCD34D);
-    private final Control cAim = new Control(BTN_AIM, true, 0xCC8B5CF6, 0xFFC4B5FD);
-    private final Control cCar = new Control(BTN_CAR, false, 0xCC10B981, 0xFF6EE7B7);
+    private final Control cFire = new Control(BTN_FIRE, true, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cJump = new Control(BTN_JUMP, true, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cRun = new Control(BTN_RUN, true, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cDuck = new Control(BTN_DUCK, true, 0xCCD97706, 0xFFFCD34D);
+    private final Control cAim = new Control(BTN_AIM, true, EMERALD_FILL, EMERALD_BRIGHT);
+    private final Control cCar = new Control(BTN_CAR, false, EMERALD_FILL, EMERALD_BRIGHT);
     private final Control[] footControls = {
             cFire, cJump, cRun, cDuck, cAim, cCar
     };
 
-    // Paints (reused every frame, zero allocations during onDraw)
+    // Paints (reused every frame)
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -196,8 +207,8 @@ public final class GenesisControlsOverlay extends View {
 
     private void layoutControls(int w, int h) {
         if (w <= 0 || h <= 0) return;
-        float leftEdge = insetLeft + dp(22);
-        float rightEdge = w - insetRight - dp(22);
+        float leftEdge = insetLeft + dp(24);
+        float rightEdge = w - insetRight - dp(24);
         float bottomEdge = h - insetBottom - dp(24);
 
         // --- In-vehicle layout ---
@@ -219,12 +230,12 @@ public final class GenesisControlsOverlay extends View {
         setCircleControl(cHandbrake, cGas.rect.centerX(), auxY, hbR);
         float hornR = dp(25);
         setCircleControl(cHorn, cBrake.rect.centerX(), auxY + dp(3), hornR);
-        float exitW = dp(60);
+        float exitW = dp(62);
         float exitH = dp(46);
         float exitLeft = cBrake.rect.left - dp(14) - exitW;
         cExit.rect.set(exitLeft, auxY - exitH * 0.5f + dp(3), exitLeft + exitW, auxY + exitH * 0.5f + dp(3));
 
-        // --- On-foot layout ---
+        // --- On-foot layout (GTA-style ergonomic right arc + left analog stick) ---
         stickRadius = dp(64);
         knobRadius = dp(26);
         stickCx = leftEdge + stickRadius + dp(8);
@@ -234,18 +245,18 @@ public final class GenesisControlsOverlay extends View {
             stickKnobY = stickCy;
         }
 
-        float fireR = dp(38);
+        float fireR = dp(40);
         setCircleControl(cFire, rightEdge - fireR - dp(4), bottomEdge - fireR - dp(4), fireR);
         float runR = dp(29);
-        setCircleControl(cRun, cFire.cx - dp(86), bottomEdge - runR - dp(8), runR);
+        setCircleControl(cRun, cFire.cx - dp(88), bottomEdge - runR - dp(8), runR);
         float jumpR = dp(29);
-        setCircleControl(cJump, cFire.cx - dp(68), cFire.cy - dp(76), jumpR);
+        setCircleControl(cJump, cFire.cx - dp(70), cFire.cy - dp(78), jumpR);
         float aimR = dp(26);
-        setCircleControl(cAim, cFire.cx + dp(2), cFire.cy - dp(92), aimR);
+        setCircleControl(cAim, cFire.cx + dp(2), cFire.cy - dp(94), aimR);
         float duckR = dp(26);
         setCircleControl(cDuck, cRun.cx - dp(72), bottomEdge - duckR - dp(14), duckR);
-        float carW = dp(74);
-        float carH = dp(48);
+        float carW = dp(76);
+        float carH = dp(50);
         float carLeft = cDuck.cx - carW * 0.5f;
         float carTop = cJump.cy - carH * 0.5f - dp(4);
         cCar.rect.set(carLeft, carTop, carLeft + carW, carTop + carH);
@@ -386,7 +397,6 @@ public final class GenesisControlsOverlay extends View {
 
     private void pushState(boolean force) {
         if (listener == null) return;
-        // Vehicle
         int steer = inVehicle ? ((cSteerRight.pressed ? 128 : 0) - (cSteerLeft.pressed ? 128 : 0)) : 0;
         int accel = (inVehicle && cGas.pressed) ? 255 : 0;
         int brake = (inVehicle && cBrake.pressed) ? 255 : 0;
@@ -407,7 +417,6 @@ public final class GenesisControlsOverlay extends View {
             listener.onExitVehicle(exit);
         }
 
-        // On-foot
         int wx = 0, wy = 0;
         if (!inVehicle && stickPointerId != -1) {
             float maxMove = Math.max(1f, stickRadius - knobRadius * 0.45f);
@@ -453,17 +462,26 @@ public final class GenesisControlsOverlay extends View {
 
     private void drawThumbstick(Canvas canvas) {
         boolean held = stickPointerId != -1;
-        // Outer frosted glass ring
-        fillPaint.setColor(held ? 0x660F172A : 0x4D0F172A);
-        canvas.drawCircle(stickCx, stickCy, stickRadius, fillPaint);
+        // Soft drop shadow
+        fillPaint.setShader(null);
+        fillPaint.setColor(0x40000000);
+        canvas.drawCircle(stickCx, stickCy + dp(2), stickRadius + dp(1), fillPaint);
 
-        strokePaint.setStrokeWidth(dp(2));
-        strokePaint.setColor(held ? 0xCC38BDF8 : 0x5994A3B8);
+        // Outer dark-emerald frosted ring
+        fillPaint.setShader(new LinearGradient(
+                stickCx, stickCy - stickRadius, stickCx, stickCy + stickRadius,
+                held ? 0x7A0E2E26 : 0x5A0E1B18, held ? 0x7A081D18 : 0x5A070F0D,
+                Shader.TileMode.CLAMP));
+        canvas.drawCircle(stickCx, stickCy, stickRadius, fillPaint);
+        fillPaint.setShader(null);
+
+        strokePaint.setStrokeWidth(dp(held ? 2.4f : 1.8f));
+        strokePaint.setColor(held ? EMERALD_BRIGHT : EMERALD_BORDER_IDLE);
         canvas.drawCircle(stickCx, stickCy, stickRadius, strokePaint);
 
-        // Subtle directional tick marks inside the ring
+        // Subtle emerald directional ticks
         iconStroke.setStrokeWidth(dp(2));
-        iconStroke.setColor(held ? 0x997DD3FC : 0x4DFFFFFF);
+        iconStroke.setColor(held ? 0xCC6EE7B7 : 0x5934D399);
         float tIn = stickRadius - dp(12);
         float tOut = stickRadius - dp(6);
         canvas.drawLine(stickCx, stickCy - tOut, stickCx, stickCy - tIn, iconStroke);
@@ -471,15 +489,20 @@ public final class GenesisControlsOverlay extends View {
         canvas.drawLine(stickCx - tOut, stickCy, stickCx - tIn, stickCy, iconStroke);
         canvas.drawLine(stickCx + tIn, stickCy, stickCx + tOut, stickCy, iconStroke);
 
-        // Inner movable knob with glow ring
+        // Inner movable knob with emerald glow halo
         if (held) {
-            fillPaint.setColor(0x4038BDF8);
-            canvas.drawCircle(stickKnobX, stickKnobY, knobRadius + dp(6), fillPaint);
+            fillPaint.setColor(EMERALD_GLOW);
+            canvas.drawCircle(stickKnobX, stickKnobY, knobRadius + dp(7), fillPaint);
         }
-        fillPaint.setColor(held ? 0xD90EA5E9 : 0xAA1E293B);
+        fillPaint.setShader(new LinearGradient(
+                stickKnobX, stickKnobY - knobRadius, stickKnobX, stickKnobY + knobRadius,
+                held ? 0xEE10B981 : 0xC8142B24, held ? 0xEE047857 : 0xC80B1915,
+                Shader.TileMode.CLAMP));
         canvas.drawCircle(stickKnobX, stickKnobY, knobRadius, fillPaint);
+        fillPaint.setShader(null);
+
         strokePaint.setStrokeWidth(dp(2.2f));
-        strokePaint.setColor(held ? 0xFFBAE6FD : 0x99CBD5E1);
+        strokePaint.setColor(held ? 0xFFA7F3D0 : 0x9934D399);
         canvas.drawCircle(stickKnobX, stickKnobY, knobRadius, strokePaint);
         iconStroke.setColor(Color.WHITE);
     }
@@ -492,9 +515,21 @@ public final class GenesisControlsOverlay extends View {
             canvas.scale(0.92f, 0.92f, cx, cy);
         }
 
-        // Subtle outer glow when pressed
+        // Soft drop shadow
+        fillPaint.setShader(null);
+        fillPaint.setColor(SHADOW_COLOR);
+        float rad = dp(18);
+        if (c.circle) {
+            canvas.drawCircle(cx, cy + dp(2.5f), c.radius + dp(0.5f), fillPaint);
+        } else {
+            tmpRect.set(c.rect);
+            tmpRect.offset(0, dp(2.5f));
+            canvas.drawRoundRect(tmpRect, rad, rad, fillPaint);
+        }
+
+        // Outer glow halo when pressed
         if (c.pressed) {
-            fillPaint.setColor((c.accentStroke & 0x00FFFFFF) | 0x33000000);
+            fillPaint.setColor((c.accentStroke & 0x00FFFFFF) | 0x3A000000);
             if (c.circle) {
                 canvas.drawCircle(cx, cy, c.radius + dp(5), fillPaint);
             } else {
@@ -504,27 +539,38 @@ public final class GenesisControlsOverlay extends View {
             }
         }
 
-        // Dark glass body
-        fillPaint.setColor(c.pressed ? c.accentFill : 0x8F0F172A);
+        // Layered glass gradient body
+        int topCol = c.pressed ? c.accentFill : DARK_GLASS_TOP;
+        int botCol = c.pressed ? ((c.accentFill & 0xFF000000) | darken(c.accentFill, 0.72f)) : DARK_GLASS_BOTTOM;
+        fillPaint.setShader(new LinearGradient(cx, c.rect.top, cx, c.rect.bottom,
+                topCol, botCol, Shader.TileMode.CLAMP));
+
         strokePaint.setStrokeWidth(dp(c.pressed ? 2.4f : 1.7f));
-        strokePaint.setColor(c.pressed ? c.accentStroke : 0x6694A3B8);
+        strokePaint.setColor(c.pressed ? c.accentStroke : (c.id == BTN_CAR ? 0xCC34D399 : EMERALD_BORDER_IDLE));
 
         if (c.circle) {
             canvas.drawCircle(cx, cy, c.radius, fillPaint);
+            fillPaint.setShader(null);
             canvas.drawCircle(cx, cy, c.radius, strokePaint);
         } else {
-            float rad = dp(18);
             canvas.drawRoundRect(c.rect, rad, rad, fillPaint);
+            fillPaint.setShader(null);
             canvas.drawRoundRect(c.rect, rad, rad, strokePaint);
         }
 
-        // Crisp vector icon inside
         drawIcon(canvas, c.id, cx, cy, Math.min(c.rect.width(), c.rect.height()), c.pressed);
         canvas.restore();
     }
 
+    private static int darken(int color, float factor) {
+        int r = Math.round(Color.red(color) * factor);
+        int g = Math.round(Color.green(color) * factor);
+        int b = Math.round(Color.blue(color) * factor);
+        return (r << 16) | (g << 8) | b;
+    }
+
     private void drawIcon(Canvas canvas, int id, float cx, float cy, float size, boolean pressed) {
-        int col = pressed ? 0xFFFFFFFF : 0xE6F8FAFC;
+        int col = pressed ? 0xFFFFFFFF : 0xEBECFDF5;
         iconPaint.setColor(col);
         iconStroke.setColor(col);
         float s = size * 0.24f;
@@ -536,13 +582,11 @@ public final class GenesisControlsOverlay extends View {
                 drawTriangle(canvas, cx + s * 0.15f, cy, s * 1.05f, 1, 0);
                 break;
             case BTN_GAS:
-                // Double upward chevron pedal
                 iconStroke.setStrokeWidth(dp(3.4f));
                 drawChevronUp(canvas, cx, cy - s * 0.35f, s * 0.9f);
                 drawChevronUp(canvas, cx, cy + s * 0.35f, s * 0.9f);
                 break;
             case BTN_BRAKE:
-                // Downward chevron + bar
                 iconStroke.setStrokeWidth(dp(3.2f));
                 drawChevronDown(canvas, cx, cy - s * 0.22f, s * 0.85f);
                 canvas.drawLine(cx - s * 0.8f, cy + s * 0.55f, cx + s * 0.8f, cy + s * 0.55f, iconStroke);
@@ -552,7 +596,6 @@ public final class GenesisControlsOverlay extends View {
                 canvas.drawText("P", cx, cy + dp(7), iconPaint);
                 break;
             case BTN_HORN:
-                // Simple speaker horn icon
                 path.reset();
                 path.moveTo(cx - s * 0.8f, cy - s * 0.3f);
                 path.lineTo(cx - s * 0.3f, cy - s * 0.3f);
@@ -571,14 +614,8 @@ public final class GenesisControlsOverlay extends View {
                 canvas.drawText("EXIT", cx, cy + dp(4.5f), iconPaint);
                 break;
             case BTN_FIRE:
-                // Crosshair / fire target
-                iconStroke.setStrokeWidth(dp(2.6f));
-                canvas.drawCircle(cx, cy, s * 0.78f, iconStroke);
-                canvas.drawCircle(cx, cy, s * 0.22f, iconPaint);
-                canvas.drawLine(cx, cy - s * 1.15f, cx, cy - s * 0.52f, iconStroke);
-                canvas.drawLine(cx, cy + s * 0.52f, cx, cy + s * 1.15f, iconStroke);
-                canvas.drawLine(cx - s * 1.15f, cy, cx - s * 0.52f, cy, iconStroke);
-                canvas.drawLine(cx + s * 0.52f, cy, cx + s * 1.15f, cy, iconStroke);
+                // Clean clenched fist icon (replaces crosshair!)
+                drawFistIcon(canvas, cx, cy, s);
                 break;
             case BTN_JUMP:
                 iconStroke.setStrokeWidth(dp(3.0f));
@@ -596,18 +633,58 @@ public final class GenesisControlsOverlay extends View {
                 canvas.drawLine(cx - s * 0.65f, cy + s * 0.6f, cx + s * 0.65f, cy + s * 0.6f, iconStroke);
                 break;
             case BTN_AIM:
-                iconStroke.setStrokeWidth(dp(2.2f));
-                canvas.drawCircle(cx, cy, s * 0.68f, iconStroke);
-                canvas.drawCircle(cx, cy, s * 0.18f, iconPaint);
+                iconStroke.setStrokeWidth(dp(2.3f));
+                canvas.drawCircle(cx, cy, s * 0.7f, iconStroke);
+                canvas.drawCircle(cx, cy, s * 0.2f, iconPaint);
                 break;
             case BTN_CAR:
-                // Minimal car silhouette + label
-                iconPaint.setTextSize(dp(12.5f));
-                canvas.drawText("CAR", cx, cy + dp(4.5f), iconPaint);
+                drawCarIcon(canvas, cx, cy, s * 1.1f);
                 break;
             default:
                 break;
         }
+    }
+
+    private void drawFistIcon(Canvas canvas, float cx, float cy, float s) {
+        // Palm + wrist base
+        tmpRect.set(cx - s * 0.85f, cy - s * 0.18f, cx + s * 0.78f, cy + s * 0.62f);
+        canvas.drawRoundRect(tmpRect, s * 0.28f, s * 0.28f, iconPaint);
+        tmpRect.set(cx - s * 0.55f, cy + s * 0.45f, cx + s * 0.52f, cy + s * 1.0f);
+        canvas.drawRoundRect(tmpRect, s * 0.22f, s * 0.22f, iconPaint);
+
+        // 4 curled knuckles across top
+        float kw = s * 0.36f;
+        float startX = cx - s * 0.82f;
+        float[] kh = {0.48f, 0.64f, 0.60f, 0.46f};
+        for (int i = 0; i < 4; ++i) {
+            float l = startX + i * (kw + s * 0.06f);
+            tmpRect.set(l, cy - s * (0.18f + kh[i]), l + kw, cy + s * 0.12f);
+            canvas.drawRoundRect(tmpRect, kw * 0.45f, kw * 0.45f, iconPaint);
+        }
+
+        // Thumb tucked diagonally across the front
+        iconStroke.setStrokeWidth(dp(1.8f));
+        iconStroke.setColor(0x8808110F);
+        canvas.drawLine(cx - s * 0.32f, cy + s * 0.14f, cx + s * 0.42f, cy + s * 0.14f, iconStroke);
+        iconStroke.setColor(Color.WHITE);
+    }
+
+    private void drawCarIcon(Canvas canvas, float cx, float cy, float s) {
+        // Sleek minimal car silhouette
+        path.reset();
+        path.moveTo(cx - s * 1.05f, cy + s * 0.1f);
+        path.lineTo(cx - s * 0.72f, cy - s * 0.15f);
+        path.lineTo(cx - s * 0.4f, cy - s * 0.65f);
+        path.lineTo(cx + s * 0.4f, cy - s * 0.65f);
+        path.lineTo(cx + s * 0.72f, cy - s * 0.15f);
+        path.lineTo(cx + s * 1.05f, cy + s * 0.1f);
+        path.lineTo(cx + s * 1.05f, cy + s * 0.48f);
+        path.lineTo(cx - s * 1.05f, cy + s * 0.48f);
+        path.close();
+        canvas.drawPath(path, iconPaint);
+        // Wheels
+        canvas.drawCircle(cx - s * 0.6f, cy + s * 0.56f, s * 0.24f, iconPaint);
+        canvas.drawCircle(cx + s * 0.6f, cy + s * 0.56f, s * 0.24f, iconPaint);
     }
 
     private void drawTriangle(Canvas c, float cx, float cy, float r, float dx, float dy) {
