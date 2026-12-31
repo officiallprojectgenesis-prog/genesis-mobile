@@ -254,6 +254,9 @@ bool ParseTechniques(std::string& source, Effect& out, std::string& diagnostic) 
     static const std::regex vertex(R"(VertexShader\s*=\s*compile\s+vs_\w+\s+(\w+)\s*\(\s*\)\s*;)", std::regex::icase);
     static const std::regex shaders(R"((?:PixelShader|VertexShader)\s*=\s*compile\s+\w+\s+\w+\s*\(\s*\)\s*;|VertexShader\s*=\s*(?:NULL|0)\s*;)", std::regex::icase);
     static const std::regex state(R"(\b(\w+)\s*=\s*([A-Za-z0-9_.]+)\s*;)");
+    static const std::regex texStage(R"(\bTexture\s*\[\s*0\s*\]\s*=\s*(?:<\s*(\w+)\s*>|\(\s*(\w+)\s*\)|(\w+))\s*;)", std::regex::icase);
+    std::map<std::string, std::string> ffSamplers;
+    std::string synthesizedHlsl;
     std::smatch match;
     size_t from = 0;
     while (from < source.size()) {
@@ -288,7 +291,37 @@ bool ParseTechniques(std::string& source, Effect& out, std::string& diagnostic) 
             std::smatch s;
             if (std::regex_search(passBody, s, pixel)) pass.pixelEntry = s[1];
             if (std::regex_search(passBody, s, vertex)) pass.vertexEntry = s[1];
-            const std::string states = std::regex_replace(passBody, shaders, "");
+            std::string states = std::regex_replace(passBody, shaders, "");
+            std::smatch ts;
+            if (std::regex_search(states, ts, texStage)) {
+                const std::string texRaw = ts[1].matched ? ts[1].str() : (ts[2].matched ? ts[2].str() : ts[3].str());
+                const std::string texKey = Key(texRaw);
+                states = std::regex_replace(states, texStage, "");
+                if (pass.pixelEntry.empty()) {
+                    // Synthesize a fixed-function texture-replace pixel shader for Texture[0] = gTexture;
+                    // (used by snowmod.fx, texreplace.fx, and most MTA license plate shaders).
+                    auto existing = ffSamplers.find(texKey);
+                    std::string psName;
+                    if (existing != ffSamplers.end()) {
+                        psName = existing->second;
+                    } else {
+                        const size_t idx = ffSamplers.size();
+                        const std::string sampName = "__mta_ff_sampler" + std::to_string(idx);
+                        psName = "__mta_ff_ps" + std::to_string(idx);
+                        ffSamplers[texKey] = psName;
+                        Sampler samp;
+                        samp.name = Key(sampName);
+                        samp.texture = texKey;
+                        out.samplers[samp.name] = samp;
+                        synthesizedHlsl +=
+                            "\nsampler2D " + sampName + ";\n"
+                            "float4 " + psName + "(float4 Diffuse : COLOR0, float2 TexCoord : TEXCOORD0) : COLOR0 {\n"
+                            "    return tex2D(" + sampName + ", TexCoord) * Diffuse;\n"
+                            "}\n";
+                    }
+                    pass.pixelEntry = psName;
+                }
+            }
             for (auto it = std::sregex_iterator(states.begin(), states.end(), state); it != std::sregex_iterator(); ++it)
                 if (!PassValue(Lower((*it)[1]), Lower((*it)[2]), pass.state)) ok = false;
             if (std::regex_replace(states, state, "").find_first_not_of(" \t\r\n") != std::string::npos) ok = false;
@@ -302,6 +335,7 @@ bool ParseTechniques(std::string& source, Effect& out, std::string& diagnostic) 
         std::fill(source.begin() + first, source.begin() + end, ' ');
         from = end;
     }
+    if (!synthesizedHlsl.empty()) source += synthesizedHlsl;
     if (out.techniques.empty()) {
         if (diagnostic.empty()) diagnostic = "no usable technique";
         return false;
