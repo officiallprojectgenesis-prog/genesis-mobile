@@ -439,8 +439,8 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
 
 }  // namespace
 
-void OnWorldTextureRead(void* rwTexture, const char* name) {
-    if (!rwTexture || !name || !name[0]) return;
+void* OnWorldTextureRead(void* rwTexture, const char* name) {
+    if (!rwTexture || !name || !name[0]) return nullptr;
     std::string texName(name);
     {
         std::lock_guard<std::mutex> lock(g_seenMutex);
@@ -453,27 +453,44 @@ void OnWorldTextureRead(void* rwTexture, const char* name) {
         WSH_LOGI("RwTextureRead seen '%s' (%p)", texName.c_str(), rwTexture);
     }
     WorldShaderRuntime::RecordVisibleTexture(texName);
-    if (g_txdScannerReady.load(std::memory_order_relaxed) && WorldShaders::Active()) {
-        static thread_local bool inReadPatch = false;
-        if (!inReadPatch) {
-            inReadPatch = true;
-            ScanContext ctx;
-            ScanTextureCallback(rwTexture, &ctx);
-            inReadPatch = false;
+    if (!g_rw.Ready() || !WorldShaders::Active()) return nullptr;
+
+    static thread_local bool inReadPatch = false;
+    if (inReadPatch) return nullptr;
+    inReadPatch = true;
+    struct ResetGuard {
+        bool& flag;
+        ~ResetGuard() { flag = false; }
+    } guard{inReadPatch};
+
+    // Match all-entities shaders first (snowmod), then per-entity shaders (vehicle license plates).
+    WorldShaders::Layers layers = WorldShaders::Resolve(texName, 0, WorldShaders::kAll);
+    if (layers.base == 0 && layers.layers.empty()) {
+        layers = WorldShaders::ResolveAnyEntity(texName, WorldShaders::kAll);
+    }
+    if (layers.base == 0) return nullptr;
+
+    void* replacement = GetOrCreateReplacementRwTexture(layers.base, rwTexture, texName);
+    if (replacement) {
+        const int patched = g_loggedPatchedCount.fetch_add(1, std::memory_order_relaxed);
+        if (patched < 12) {
+            WSH_LOGI("RwTextureRead replaced '%s' -> shader=%u rwTex=%p",
+                     texName.c_str(), layers.base, replacement);
         }
     }
+    return replacement;
 }
 
 void TickWorldShaderReplacements() {
     if (!g_txdScannerReady.load(std::memory_order_relaxed)) return;
-    if (!WorldShaders::Active() && g_patchedTextures.empty()) return;
+    if (!WorldShaders::Active()) return;
 
     const auto now = std::chrono::steady_clock::now();
     const uint64_t rev = WorldShaders::Revision();
     const bool revChanged = (rev != g_lastMatchRevision);
     const bool intervalElapsed =
         g_lastScanTime.time_since_epoch().count() == 0 ||
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 450;
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 1000;
     if (!revChanged && !intervalElapsed) return;
 
     g_lastMatchRevision = rev;
@@ -481,57 +498,20 @@ void TickWorldShaderReplacements() {
 
     if (!g_loggedScannerActive) {
         g_loggedScannerActive = true;
-        WSH_LOGI("TXD+RwTextureRead scanner active");
+        WSH_LOGI("RwTextureRead override active (safe RwTextureCreate path)");
     }
 
-    ScanContext ctx;
-
-    // 1. Sweep all RwTexture* objects captured by EngineModelLoader's RwTextureRead hook
-    //    (covers GTA SA Mobile .texdb / TextureDatabaseRuntime textures).
-    std::vector<std::pair<void*, std::string>> snapshot;
+    size_t captured = 0;
     {
         std::lock_guard<std::mutex> lock(g_seenMutex);
-        snapshot.reserve(g_seenTextures.size());
-        for (const auto& entry : g_seenTextures) {
-            snapshot.emplace_back(entry.first, entry.second);
-        }
+        captured = g_seenTextures.size();
     }
-    for (const auto& [tex, expectedName] : snapshot) {
-        if (!tex) continue;
-        // Validate the RwTexture slot wasn't freed/reused for a different texture name.
-        if (TextureName(tex) != expectedName) {
-            std::lock_guard<std::mutex> lock(g_seenMutex);
-            g_seenTextures.erase(tex);
-            continue;
-        }
-        ScanTextureCallback(tex, &ctx);
-    }
-
-    // 2. Also sweep CTxdStore for any textures stored in classic TXD dictionaries.
-    if (g_rw.txdPoolSlot && *g_rw.txdPoolSlot && g_rw.forEachTexture) {
-        auto* pool = static_cast<uint8_t*>(*g_rw.txdPoolSlot);
-        auto* objects = *reinterpret_cast<uint8_t**>(pool + 0x00);
-        auto* byteMap = *reinterpret_cast<uint8_t**>(pool + 0x08);
-        const int32_t poolSize = *reinterpret_cast<int32_t*>(pool + 0x10);
-        if (objects && byteMap && poolSize > 0 && poolSize <= 65536) {
-            for (int32_t i = 0; i < poolSize; ++i) {
-                if ((byteMap[i] & 0x80u) != 0) continue;
-                void* dict = *reinterpret_cast<void**>(objects + static_cast<size_t>(i) * kTxdDefStride);
-                if (!dict) continue;
-                g_rw.forEachTexture(dict, &ScanTextureCallback, &ctx);
-            }
-        }
-    }
-
-    static bool loggedFirstScan = false;
-    static size_t lastSeenLogged = 0;
-    if (ctx.newlyPatched > 0 || ctx.restored > 0 || !loggedFirstScan ||
-        (ctx.totalSeen >= lastSeenLogged + 100)) {
-        loggedFirstScan = true;
-        lastSeenLogged = ctx.totalSeen;
-        WSH_LOGI("Scan: patched=%zu restored=%zu totalPatched=%zu totalSeen=%zu captured=%zu active=%d",
-                 ctx.newlyPatched, ctx.restored, g_patchedTextures.size(), ctx.totalSeen,
-                 snapshot.size(), WorldShaders::Active() ? 1 : 0);
+    static size_t lastCapturedLogged = 0;
+    if (captured >= lastCapturedLogged + 50 || lastCapturedLogged == 0) {
+        lastCapturedLogged = captured;
+        WSH_LOGI("Status: captured=%zu replaced=%d active=%d",
+                 captured, g_loggedPatchedCount.load(std::memory_order_relaxed),
+                 WorldShaders::Active() ? 1 : 0);
     }
 }
 

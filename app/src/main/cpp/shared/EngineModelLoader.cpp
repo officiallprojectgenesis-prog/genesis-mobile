@@ -359,14 +359,22 @@ RwTexture* ReadModelTexture(const char* name, const char* mask) {
         for (auto it = currentTextures->rbegin(); it != currentTextures->rend(); ++it) {
             if (auto* texture = rw.findTexture(it->dictionary, name)) {
                 // RwTextureRead (0x274310) increments refCount for a dictionary hit.
+                if (auto* rep = static_cast<RwTexture*>(WorldRPG::Gta::OnWorldTextureRead(texture, name))) {
+                    ++Field<int>(rep, 0x64);
+                    return rep;
+                }
                 ++Field<int>(texture, 0x64);
-                WorldRPG::Gta::OnWorldTextureRead(texture, name);
                 return texture;
             }
         }
     }
     RwTexture* result = rw.readTexture(name, mask);
-    if (result && name) WorldRPG::Gta::OnWorldTextureRead(result, name);
+    if (result && name) {
+        if (auto* rep = static_cast<RwTexture*>(WorldRPG::Gta::OnWorldTextureRead(result, name))) {
+            ++Field<int>(rep, 0x64);
+            return rep;
+        }
+    }
     return result;
 }
 

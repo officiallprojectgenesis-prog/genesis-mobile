@@ -152,6 +152,16 @@ MobileOutput MobileDefaultVS(MobileVertex input) {
     ensureGlobal("float", "gFogStart");
     ensureGlobal("float", "gFogEnd");
     ensureGlobal("float4", "gFogColor");
+    if (source.find("MTACalcGTAVehicleDiffuse") != std::string::npos &&
+        source.find("float4 MTACalcGTAVehicleDiffuse") == std::string::npos) {
+        source = R"(
+float4 MTACalcGTAVehicleDiffuse(float3 WorldNormal, float4 Diffuse) {
+    float3 n = normalize(WorldNormal);
+    float d = max(dot(n, normalize(float3(0.4, 0.3, 0.8))), 0.0);
+    return float4(Diffuse.rgb * (0.45 + 0.55 * d), Diffuse.a);
+}
+)" + source;
+    }
     Context context;
     if (!context.valid) { diagnostic="EGL shader context unavailable"; return {}; }
     for (const auto& candidate:effect.techniques) {
