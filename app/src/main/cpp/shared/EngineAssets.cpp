@@ -1197,6 +1197,22 @@ int ApplyShader(lua_State* L) {
     if (!ReadOptionalBool(L, 4, "engineApplyShaderToWorldTexture", true, append, error)) return FailFalse(L, error, true);
     DropDestroyedMatchEntities();
     WorldShaders::AppendAdditive(info, entity, texture, append);
+    {
+        static int applyLogCount = 0;
+        static int plateApplyLogCount = 0;
+        std::string lower = texture;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool isPlate = lower.find("plate") != std::string::npos ||
+                             lower.find("nomer") != std::string::npos ||
+                             lower.find("carplate") != std::string::npos ||
+                             lower.find("sign") != std::string::npos;
+        if (applyLogCount < 20 || (isPlate && plateApplyLogCount < 20)) {
+            ++applyLogCount;
+            if (isPlate) ++plateApplyLogCount;
+            LUA_LOGI("WorldShader: apply shader=%u pattern='%s' entity=%u append=%d",
+                     info.shader, texture.c_str(), entity, append ? 1 : 0);
+        }
+    }
     if (!g_diagWorldShaderDraw && !WorldShaderRuntime::IsNativeDrawHookInstalled()) {
         g_diagWorldShaderDraw = true;
         LUA_LOGI("DIAG engineApplyShaderToWorldTexture: matches ready; InstallWorldShaderHook not yet installed (awaiting libGTASA)");

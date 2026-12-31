@@ -261,10 +261,47 @@ bool RewriteStage(Rewrite& r, std::string glsl, bool vertex, bool compressedUv, 
 }  // namespace
 
 bool Build(const Fx::Effect& effect, Effect& out, std::string& diagnostic) {
-    const std::string hlsl = effect.hlsl + kDefaultVertex;
+    std::string hlsl = effect.hlsl + kDefaultVertex;
     Fx::Effect withDefault = effect;
     withDefault.semantics["gmtaworldviewprojection"] = "WORLDVIEWPROJECTION";
     withDefault.annotations["gmtamaterialdiffuse"]["materialstate"] = "Diffuse";
+    auto ensureGlobal = [&](const char* typeDecl, const char* ident, const char* semantic) {
+        const std::regex refRe(std::string("\\b") + ident + "\\b");
+        if (!std::regex_search(hlsl, refRe)) return;
+        const std::regex declRe(std::string("\\b(float|float2|float3|float4|float4x4|int|bool)\\s+") + ident + "\\b");
+        if (!std::regex_search(hlsl, declRe)) {
+            hlsl = std::string(typeDecl) + " " + ident + ";\n" + hlsl;
+        }
+        const std::string key = Fx::Key(ident);
+        if (semantic && withDefault.semantics.find(key) == withDefault.semantics.end()) {
+            withDefault.semantics[key] = semantic;
+        }
+    };
+    ensureGlobal("float4x4", "gWorldViewProjection", "WORLDVIEWPROJECTION");
+    ensureGlobal("float4x4", "gWorldView", "WORLDVIEW");
+    ensureGlobal("float4x4", "gViewProjection", "VIEWPROJECTION");
+    ensureGlobal("float4x4", "gWorld", "WORLD");
+    ensureGlobal("float4x4", "gView", "VIEW");
+    ensureGlobal("float4x4", "gProjection", "PROJECTION");
+    ensureGlobal("float4x4", "gViewInverse", "VIEWINVERSE");
+    ensureGlobal("float4x4", "gWorldInverseTranspose", "WORLDINVERSETRANSPOSE");
+    ensureGlobal("float3", "gCameraPosition", "CAMERAPOSITION");
+    ensureGlobal("float3", "gCameraDirection", "CAMERADIRECTION");
+    ensureGlobal("float", "gTime", "TIME");
+    ensureGlobal("bool", "gFogEnable", nullptr);
+    ensureGlobal("float", "gFogStart", nullptr);
+    ensureGlobal("float", "gFogEnd", nullptr);
+    ensureGlobal("float4", "gFogColor", nullptr);
+    if (hlsl.find("MTACalcGTAVehicleDiffuse") != std::string::npos &&
+        hlsl.find("float4 MTACalcGTAVehicleDiffuse") == std::string::npos) {
+        hlsl = R"(
+float4 MTACalcGTAVehicleDiffuse(float3 WorldNormal, float4 Diffuse) {
+    float3 n = normalize(WorldNormal);
+    float d = max(dot(n, normalize(float3(0.4, 0.3, 0.8))), 0.0);
+    return float4(Diffuse.rgb * (0.45 + 0.55 * d), Diffuse.a);
+}
+)" + hlsl;
+    }
     std::string firstError;
     for (const auto& technique : effect.techniques) {
         Effect candidate;

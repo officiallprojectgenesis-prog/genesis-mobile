@@ -8,6 +8,7 @@
 
 #include <android/log.h>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <dlfcn.h>
@@ -451,6 +452,18 @@ void* OnWorldTextureRead(void* rwTexture, const char* name) {
     const int logged = g_loggedReadCount.fetch_add(1, std::memory_order_relaxed);
     if (logged < 8) {
         WSH_LOGI("RwTextureRead seen '%s' (%p)", texName.c_str(), rwTexture);
+    } else {
+        std::string lower = texName;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower.find("plate") != std::string::npos ||
+            lower.find("nomer") != std::string::npos ||
+            lower.find("carplate") != std::string::npos ||
+            lower.find("sign") != std::string::npos) {
+            static std::atomic<int> plateSeenLog{0};
+            if (plateSeenLog.fetch_add(1, std::memory_order_relaxed) < 16) {
+                WSH_LOGI("RwTextureRead plate-candidate '%s' (%p)", texName.c_str(), rwTexture);
+            }
+        }
     }
     WorldShaderRuntime::RecordVisibleTexture(texName);
     if (!g_rw.Ready() || !WorldShaders::Active()) return nullptr;
@@ -490,11 +503,14 @@ void TickWorldShaderReplacements() {
     const bool revChanged = (rev != g_lastMatchRevision);
     const bool intervalElapsed =
         g_lastScanTime.time_since_epoch().count() == 0 ||
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 1000;
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 500;
     if (!revChanged && !intervalElapsed) return;
 
     g_lastMatchRevision = rev;
     g_lastScanTime = now;
+
+    // Poll any pending or updated rt:/tx: render targets (e.g. dynamic license plates).
+    DxShader::RefreshDynamicWorldTextures();
 
     if (!g_loggedScannerActive) {
         g_loggedScannerActive = true;

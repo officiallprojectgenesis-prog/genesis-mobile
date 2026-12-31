@@ -55,6 +55,8 @@ bool Release(uint32_t);
 bool WorldInfo(uint32_t,WorldShaders::ShaderInfo&);
 // Thread-safe snapshot of the shader's FxWorld::Effect and current script parameters/textures.
 bool CopyWorldSnapshot(uint32_t,WorldShaderSnapshot&);
+// Refreshes any rt:/tx: render-target textures attached to world shaders.
+void RefreshDynamicWorldTextures();
 void DropResource(const std::string&,uint16_t,uint32_t);
 bool DrawImage(uint32_t,const Tile&,bool section,bool postGUI);
 } // namespace WorldRPG::DxShader

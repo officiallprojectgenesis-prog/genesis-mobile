@@ -30,6 +30,8 @@ struct Element {
     WorldShaders::ShaderInfo world;
     float maxDistance=0;
     WorldShaderSnapshot worldSnapshot;
+    std::map<std::string,std::string> dynamicSources;
+    std::map<std::string,uint64_t> dynamicHashes;
 };
 uint32_t createCounter=0;  // CShaderItem::m_uiCreateTime order
 // ReadEnumStringList(EEntityTypeMask, "world,vehicle,object,other") (CLuaFunctionParseHelpers.cpp:365-371).
@@ -144,18 +146,37 @@ int ValueLua(lua_State* L) {
             if(logNoFile<8){++logNoFile;LUA_LOGI("WorldShader: dxSetShaderValue(%s) missing texture file for texId=%u",name.c_str(),texId);}
             return Result(L,false);
         }
+        const std::string key=Fx::Key(name);
+        const bool isDynamic=(source.rfind("rt:",0)==0 || source.rfind("tx:",0)==0);
+        if(isDynamic && element->worldSnapshot.effect) {
+            std::lock_guard<std::mutex> lock(worldSnapshotMutex);
+            element->dynamicSources[key]=source;
+        }
         Image image;
         if(!JniBridge::LoadPixels(source,image.pixels,image.width,image.height)) {
+            if(isDynamic && element->worldSnapshot.effect) {
+                static int logPendingRt=0;
+                if(logPendingRt<12){++logPendingRt;LUA_LOGI("WorldShader: dxSetShaderValue(%s) pending dynamic source='%s' (will refresh)",name.c_str(),source.c_str());}
+                return Result(L,true);
+            }
             static int logNoPix=0;
             if(logNoPix<8){++logNoPix;LUA_LOGI("WorldShader: dxSetShaderValue(%s) LoadPixels failed source='%s'",name.c_str(),source.c_str());}
             return Result(L,false);
         }
+        if(isDynamic) {
+            static int logDynOk=0;
+            if(logDynOk<12){++logDynOk;LUA_LOGI("WorldShader: dxSetShaderValue(%s) dynamic source='%s' (%ux%u)",name.c_str(),source.c_str(),image.width,image.height);}
+        }
+        uint64_t hash=1469598103934665603ULL ^ (uint64_t(image.width)<<32) ^ image.height;
+        const size_t step=image.pixels.size()>256 ? image.pixels.size()/256 : 1;
+        for(size_t i=0;i<image.pixels.size();i+=step){hash^=image.pixels[i];hash*=1099511628211ULL;}
         Image copy=image;
         const bool ok2d=SetTexture(*element->program,name,std::move(image));
         bool storedWorld=false;
         if(element->worldSnapshot.effect) {
             std::lock_guard<std::mutex> lock(worldSnapshotMutex);
-            element->worldSnapshot.textures[Fx::Key(name)]=std::move(copy);
+            element->worldSnapshot.textures[key]=std::move(copy);
+            if(isDynamic) element->dynamicHashes[key]=hash;
             ++element->worldSnapshot.revision;
             storedWorld=true;
         }
@@ -225,6 +246,41 @@ bool CopyWorldSnapshot(uint32_t id,WorldShaderSnapshot& out){
     if(it==elements.end() || !it->second.worldSnapshot.effect)return false;
     out=it->second.worldSnapshot;
     return true;
+}
+void RefreshDynamicWorldTextures(){
+    struct Pending { uint32_t id; std::string key; std::string source; uint64_t prevHash; };
+    std::vector<Pending> todo;
+    {
+        std::lock_guard<std::mutex> lock(worldSnapshotMutex);
+        for(const auto& [id,e]:elements) {
+            if(!e.worldSnapshot.effect || e.dynamicSources.empty()) continue;
+            for(const auto& [key,src]:e.dynamicSources) {
+                uint64_t prev=0;
+                auto hit=e.dynamicHashes.find(key);
+                if(hit!=e.dynamicHashes.end()) prev=hit->second;
+                todo.push_back({id,key,src,prev});
+            }
+        }
+    }
+    for(const auto& p:todo) {
+        Image image;
+        if(!JniBridge::LoadPixels(p.source,image.pixels,image.width,image.height) || image.width==0 || image.height==0) continue;
+        uint64_t hash=1469598103934665603ULL ^ (uint64_t(image.width)<<32) ^ image.height;
+        const size_t step=image.pixels.size()>256 ? image.pixels.size()/256 : 1;
+        for(size_t i=0;i<image.pixels.size();i+=step){hash^=image.pixels[i];hash*=1099511628211ULL;}
+        if(hash==p.prevHash) continue;
+        std::lock_guard<std::mutex> lock(worldSnapshotMutex);
+        auto it=elements.find(p.id);
+        if(it==elements.end() || !it->second.worldSnapshot.effect) continue;
+        auto sit=it->second.dynamicSources.find(p.key);
+        if(sit==it->second.dynamicSources.end() || sit->second!=p.source) continue;
+        const unsigned w=image.width,h=image.height;
+        it->second.worldSnapshot.textures[p.key]=std::move(image);
+        it->second.dynamicHashes[p.key]=hash;
+        ++it->second.worldSnapshot.revision;
+        static int logRef=0;
+        if(logRef<16){++logRef;LUA_LOGI("WorldShader: refreshed dynamic texture shader=%u key='%s' source='%s' (%ux%u)",p.id,p.key.c_str(),p.source.c_str(),w,h);}
+    }
 }
 void DropResource(const std::string& owner,uint16_t net,uint32_t generation) {
     std::vector<uint32_t> removed;
