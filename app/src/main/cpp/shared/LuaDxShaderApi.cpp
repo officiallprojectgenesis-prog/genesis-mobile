@@ -91,7 +91,7 @@ int CreateLua(lua_State* L) {
     std::string technique,diagnostic;
     auto program=Create(source,macros,technique,diagnostic);
     if(!program){LUA_LOGI("dxCreateShader: %s",diagnostic.c_str());return Result(L,false);}
-    if(elements.size()>=128)return Result(L,false);
+    if(elements.size()>=512){LUA_LOGI("WorldShader: dxCreateShader limit reached (512)");return Result(L,false);}
     const uint32_t id=++nextId;
     Element element{std::move(program),Script::ActiveVmOwner(),Script::ActiveVmOwnerNet(),Script::ActiveVmOwnerGeneration()};
     element.world.shader=id;element.world.priority=priority;element.world.createTime=++createCounter;
@@ -109,9 +109,14 @@ int CreateLua(lua_State* L) {
                 element.worldSnapshot.effect=std::move(built);
                 element.worldSnapshot.revision=1;
                 element.worldSnapshot.maxDistance=distance;
+            } else {
+                static int logWorldFail=0;
+                if(logWorldFail<8){++logWorldFail;LUA_LOGI("WorldShader: FxWorld::Build failed id=%u tech='%s': %s",id,technique.c_str(),worldDiag.c_str());}
             }
         }
     }
+    static int logCreated=0;
+    if(logCreated<8){++logCreated;LUA_LOGI("WorldShader: created id=%u tech='%s' worldReady=%d texCount=%zu",id,technique.c_str(),element.worldSnapshot.effect?1:0,element.worldSnapshot.textures.size());}
     {
         std::lock_guard<std::mutex> lock(worldSnapshotMutex);
         elements[id]=std::move(element);
@@ -132,16 +137,33 @@ int ValueLua(lua_State* L) {
         return Result(L,ok);
     }
     if(lua_istable(L,3) && Script::ElementIdOf(L,3)) {
-        std::string source;if(!Script::DxTextureFile(Script::ElementIdOf(L,3),source))return Result(L,false);
-        Image image;if(!JniBridge::LoadPixels(source,image.pixels,image.width,image.height))return Result(L,false);
+        const uint32_t texId=Script::ElementIdOf(L,3);
+        std::string source;
+        if(!Script::DxTextureFile(texId,source)) {
+            static int logNoFile=0;
+            if(logNoFile<8){++logNoFile;LUA_LOGI("WorldShader: dxSetShaderValue(%s) missing texture file for texId=%u",name.c_str(),texId);}
+            return Result(L,false);
+        }
+        Image image;
+        if(!JniBridge::LoadPixels(source,image.pixels,image.width,image.height)) {
+            static int logNoPix=0;
+            if(logNoPix<8){++logNoPix;LUA_LOGI("WorldShader: dxSetShaderValue(%s) LoadPixels failed source='%s'",name.c_str(),source.c_str());}
+            return Result(L,false);
+        }
         Image copy=image;
-        const bool ok=SetTexture(*element->program,name,std::move(image));
-        if(ok) {
+        const bool ok2d=SetTexture(*element->program,name,std::move(image));
+        bool storedWorld=false;
+        if(element->worldSnapshot.effect) {
             std::lock_guard<std::mutex> lock(worldSnapshotMutex);
             element->worldSnapshot.textures[Fx::Key(name)]=std::move(copy);
             ++element->worldSnapshot.revision;
+            storedWorld=true;
         }
-        return Result(L,ok);
+        if(!ok2d && !storedWorld) {
+            static int logSetFail=0;
+            if(logSetFail<8){++logSetFail;LUA_LOGI("WorldShader: dxSetShaderValue(%s) SetTexture rejected source='%s'",name.c_str(),source.c_str());}
+        }
+        return Result(L,ok2d || storedWorld);
     }
     std::vector<float> values;
     if(lua_istable(L,3)) {

@@ -109,6 +109,7 @@ static std::atomic<bool> g_localPedWalk{false};
 // The network thread waits for that acknowledgement before sending its next sample.
 static std::mutex g_localPlacementMutex;
 static Vec3 g_localPlacement{1754.f, -1894.f, 14.f};
+static std::atomic<bool> g_hasServerSpawn{false};
 static uint64_t g_requestedPlacement = 0;
 static uint64_t g_appliedPlacement = 0;
 static std::atomic<int> g_pendingLocalInterior{-1};
@@ -2836,6 +2837,48 @@ static void DiagTouchWidgets(void* vehicle) {
     ENGINE_LOGI("DIAG widgets %s", now.c_str());
 }
 
+// Hides the native GTA SA Mobile Enter/Exit Car button while on foot if no vehicle is within enter range.
+static void UpdateEnterCarWidgetVisibility(void* vehicle) {
+    static void* library = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
+    static auto* widgets = library ? static_cast<unsigned char* const*>(
+        dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
+    static void* enterCarDraw = library ? dlsym(library, "_ZN21CWidgetButtonEnterCar4DrawEv") : nullptr;
+    if (!widgets || !enterCarDraw) return;
+
+    bool shouldShow = (vehicle != nullptr);
+    if (!shouldShow) {
+        const float px = g_poseX.load();
+        const float py = g_poseY.load();
+        const float pz = g_poseZ.load();
+        constexpr float kMaxHorizDistSq = 8.5f * 8.5f;
+        constexpr float kMaxZDiff = 4.0f;
+        for (const auto& [id, car] : g_remoteCars) {
+            (void)id;
+            if (!car.body || !car.shown) continue;
+            const float dx = car.shownX - px;
+            const float dy = car.shownY - py;
+            const float dz = std::fabs(car.shownZ - pz);
+            if (dz <= kMaxZDiff && (dx * dx + dy * dy) <= kMaxHorizDistSq) {
+                shouldShow = true;
+                break;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < 190; ++i) {
+        unsigned char* widget = widgets[i];
+        if (!widget) continue;
+        auto* vtable = *reinterpret_cast<void* const* const*>(widget);
+        if (!vtable || vtable[5] != enterCarDraw) continue;
+        if (shouldShow) {
+            widget[0x59] = 1;
+        } else {
+            widget[0x59] = 0;
+            widget[0x58] = 0;
+        }
+    }
+}
+
 using EnterCarFirstTask = void* (*)(void*, void*);
 static EnterCarFirstTask g_enterCarFirstTask = nullptr;
 static void* (*g_createEnterCarSubTask)(void*, int, void*) = nullptr;
@@ -2977,6 +3020,7 @@ static void WatchLocalVehicle() {
         c.firePress = pressed ? ++g_vehicleFireSequence : pendingPress;
     }
     SampleVehicleTouchControlBounds(vehicle != nullptr);
+    UpdateEnterCarWidgetVisibility(vehicle);
     DiagTouchWidgets(vehicle);
     if (current == g_localVehicleId && (current == kNoVehicle || seat == g_localSeat)) return;
     g_localAttackLatch = 0;
@@ -6710,10 +6754,15 @@ extern "C" void WorldRPG_NoStoryScript(void*) {
         g_loadAll(true);
         g_setupPlayer(0);
         ApplyLocalPedRpcs();
-        PlacePlayer(true);
+        if (g_hasServerSpawn.load(std::memory_order_acquire)) {
+            PlacePlayer(true);
+        } else {
+            g_pendingLocalFrozen = 1;
+        }
         DressLocalPlayer();
         if (g_endPause) g_endPause();
-        ENGINE_LOGI("Player created without main.scm");
+        ENGINE_LOGI("Player created without main.scm (serverSpawn=%d)",
+                    g_hasServerSpawn.load(std::memory_order_acquire) ? 1 : 0);
     }
     ready = true;
     ApplyRemotePeds();
@@ -8025,6 +8074,7 @@ static bool BeginServerSessionOnGameThread() {
 }
 void ApplyServerSpawn(float x, float y, float z) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    g_hasServerSpawn.store(true, std::memory_order_release);
     QueueLocalPlacement(x, y, z, true);
     {
         std::lock_guard lock(g_remoteMutex);
@@ -8673,6 +8723,7 @@ void RequestRemoteReset() {
     }
     g_hasActiveAnimReplacements.store(false, std::memory_order_release);
     g_pendingLocalHealth = g_pendingLocalArmor = -1.f;
+    g_hasServerSpawn.store(false, std::memory_order_release);
     {
         std::lock_guard lock(g_localPlacementMutex);
         g_appliedPlacement = g_requestedPlacement;

@@ -470,9 +470,12 @@ void TickWorldShaderReplacements() {
         g_rw.forEachTexture(dict, &ScanTextureCallback, &ctx);
     }
 
-    if (ctx.newlyPatched > 0 || ctx.restored > 0) {
-        WSH_LOGI("TXD scan: patched=%zu restored=%zu totalPatched=%zu totalSeen=%zu",
-                 ctx.newlyPatched, ctx.restored, g_patchedTextures.size(), ctx.totalSeen);
+    static bool loggedFirstScan = false;
+    if (ctx.newlyPatched > 0 || ctx.restored > 0 || !loggedFirstScan) {
+        loggedFirstScan = true;
+        WSH_LOGI("TXD scan: patched=%zu restored=%zu totalPatched=%zu totalSeen=%zu active=%d",
+                 ctx.newlyPatched, ctx.restored, g_patchedTextures.size(), ctx.totalSeen,
+                 WorldShaders::Active() ? 1 : 0);
     }
 }
 
