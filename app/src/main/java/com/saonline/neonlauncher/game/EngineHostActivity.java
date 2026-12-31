@@ -307,32 +307,12 @@ public final class EngineHostActivity extends GTASA {
     private native void nativeSetVirtualSteering(int value);
     private native void nativeSetVirtualVehicleControls(int steering, int accelerate, int brake, boolean handBrake, boolean horn);
     private native void nativeSetVirtualExitVehicle(boolean pressed);
+    private native void nativeSetVirtualWalk(int x, int y);
+    private native void nativeSetVirtualOnFootActions(boolean sprint, boolean jump, boolean attack, boolean duck, boolean aim);
     private native void nativeSetSteeringArrowsEnabled(boolean enabled);
     private native boolean nativeLocalInVehicle();
-    private static final int VBTN_NONE = 0;
-    private static final int VBTN_LEFT = 1;
-    private static final int VBTN_RIGHT = 2;
-    private static final int VBTN_GAS = 3;
-    private static final int VBTN_BRAKE = 4;
-    private static final int VBTN_HANDBRAKE = 5;
-    private static final int VBTN_HORN = 6;
-    private static final int VBTN_EXIT = 7;
-    private LinearLayout steeringArrowsView;
-    private LinearLayout vehicleRightControlsView;
-    private Button steerLeftButton;
-    private Button steerRightButton;
-    private Button gasButton;
-    private Button brakeButton;
-    private Button handbrakeButton;
-    private Button hornButton;
-    private Button exitVehicleButton;
-    private final android.util.SparseIntArray vehiclePointerMap = new android.util.SparseIntArray();
-    private int lastVirtSteer;
-    private int lastVirtAccel;
-    private int lastVirtBrake;
-    private boolean lastVirtHandBrake;
-    private boolean lastVirtHorn;
-    private boolean lastVirtExit;
+    private native boolean nativeLocalNearVehicle();
+    private GenesisControlsOverlay controlsOverlay;
     private boolean steeringPollRunning;
     private final Runnable steeringPollTask = new Runnable() {
         @Override
@@ -342,287 +322,88 @@ public final class EngineHostActivity extends GTASA {
                 return;
             }
             boolean show = false;
+            boolean inVeh = false;
+            boolean nearVeh = false;
             if (clientReady && foreground) {
                 try {
-                    show = !hudRowHidden
-                            && !visible(mtaPause)
-                            && !visible(settingsView)
-                            && !visible(chatInputBar)
-                            && !isPlayerMapShowing()
-                            && nativeLocalInVehicle();
+                    boolean uiBlocking = hudRowHidden
+                            || visible(mtaPause)
+                            || visible(settingsView)
+                            || visible(chatInputBar)
+                            || isPlayerMapShowing();
+                    show = !uiBlocking;
+                    if (show) {
+                        inVeh = nativeLocalInVehicle();
+                        nearVeh = !inVeh && nativeLocalNearVehicle();
+                    }
                 } catch (UnsatisfiedLinkError ignored) {
                     show = false;
                 }
             }
-            int target = show ? View.VISIBLE : View.GONE;
-            boolean changed = false;
-            if (steeringArrowsView != null && steeringArrowsView.getVisibility() != target) {
-                steeringArrowsView.setVisibility(target);
-                changed = true;
+            if (controlsOverlay != null) {
+                controlsOverlay.updateState(show, inVeh, nearVeh);
             }
-            if (vehicleRightControlsView != null && vehicleRightControlsView.getVisibility() != target) {
-                vehicleRightControlsView.setVisibility(target);
-                changed = true;
-            }
-            if (changed && !show) {
-                resetVirtualSteering();
-            }
-            mapHandler.postDelayed(this, 150L);
+            mapHandler.postDelayed(this, 100L);
         }
     };
 
-    private android.graphics.drawable.GradientDrawable vehicleButtonBg(int fillColor, int strokeColor) {
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(18));
-        bg.setColor(fillColor);
-        bg.setStroke(dp(2), strokeColor);
-        return bg;
-    }
-
-    private Button makeVehicleControlButton(String label, float textSp) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextColor(0xFFF8FAFC);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
-        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        button.setPadding(0, 0, 0, 0);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        button.setBackground(vehicleButtonBg(0x99111827, 0x6694A3B8));
-        button.setSoundEffectsEnabled(false);
-        button.setClickable(false);
-        button.setFocusable(false);
-        return button;
-    }
-
     private void installSteeringArrows() {
-        // Left cluster: Steering Arrows (◀ / ▶)
-        LinearLayout leftRow = new LinearLayout(this);
-        leftRow.setOrientation(LinearLayout.HORIZONTAL);
-        leftRow.setVisibility(View.GONE);
-        leftRow.setElevation(dp(HUD_ELEVATION_DP));
-
-        Button left = makeVehicleControlButton("\u25C0", 24f);
-        Button right = makeVehicleControlButton("\u25B6", 24f);
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(dp(72), dp(72));
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(dp(72), dp(72));
-        rightLp.leftMargin = dp(14);
-        leftRow.addView(left, leftLp);
-        leftRow.addView(right, rightLp);
-
-        FrameLayout.LayoutParams leftParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.START);
-        leftParams.leftMargin = dp(24) + cutoutLeft;
-        leftParams.bottomMargin = dp(32) + cutoutBottom;
-        addContentView(leftRow, leftParams);
-
-        // Right cluster: Horn / Handbrake row above Brake + Gas pedals
-        LinearLayout rightCol = new LinearLayout(this);
-        rightCol.setOrientation(LinearLayout.VERTICAL);
-        rightCol.setGravity(Gravity.END);
-        rightCol.setVisibility(View.GONE);
-        rightCol.setElevation(dp(HUD_ELEVATION_DP));
-
-        LinearLayout auxRow = new LinearLayout(this);
-        auxRow.setOrientation(LinearLayout.HORIZONTAL);
-        auxRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button exitBtn = makeVehicleControlButton("EXIT", 12f);
-        Button horn = makeVehicleControlButton("H", 16f);
-        Button handbrake = makeVehicleControlButton("P", 18f);
-        LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(dp(58), dp(48));
-        LinearLayout.LayoutParams hornLp = new LinearLayout.LayoutParams(dp(48), dp(48));
-        hornLp.leftMargin = dp(10);
-        LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(dp(56), dp(56));
-        hbLp.leftMargin = dp(10);
-        auxRow.addView(exitBtn, exitLp);
-        auxRow.addView(horn, hornLp);
-        auxRow.addView(handbrake, hbLp);
-
-        LinearLayout pedalRow = new LinearLayout(this);
-        pedalRow.setOrientation(LinearLayout.HORIZONTAL);
-        pedalRow.setGravity(Gravity.BOTTOM);
-        Button brake = makeVehicleControlButton("\u25BC", 22f);
-        Button gas = makeVehicleControlButton("\u25B2", 26f);
-        LinearLayout.LayoutParams brakeLp = new LinearLayout.LayoutParams(dp(68), dp(68));
-        LinearLayout.LayoutParams gasLp = new LinearLayout.LayoutParams(dp(82), dp(82));
-        gasLp.leftMargin = dp(14);
-        pedalRow.addView(brake, brakeLp);
-        pedalRow.addView(gas, gasLp);
-
-        LinearLayout.LayoutParams auxLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        auxLp.bottomMargin = dp(12);
-        rightCol.addView(auxRow, auxLp);
-        rightCol.addView(pedalRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        FrameLayout.LayoutParams rightParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        rightParams.rightMargin = dp(24) + cutoutRight;
-        rightParams.bottomMargin = dp(28) + cutoutBottom;
-        addContentView(rightCol, rightParams);
-
-        steeringArrowsView = leftRow;
-        vehicleRightControlsView = rightCol;
-        steerLeftButton = left;
-        steerRightButton = right;
-        gasButton = gas;
-        brakeButton = brake;
-        handbrakeButton = handbrake;
-        hornButton = horn;
-        exitVehicleButton = exitBtn;
-    }
-
-    private boolean isPointInButton(View view, float rawX, float rawY, int slopPx) {
-        if (view == null || view.getVisibility() != View.VISIBLE || view.getWidth() <= 0) return false;
-        int[] loc = new int[2];
-        view.getLocationOnScreen(loc);
-        return rawX >= loc[0] - slopPx
-                && rawX <= loc[0] + view.getWidth() + slopPx
-                && rawY >= loc[1] - slopPx
-                && rawY <= loc[1] + view.getHeight() + slopPx;
-    }
-
-    private int hitTestVehicleButton(float rawX, float rawY) {
-        final int slop = dp(10);
-        if (isPointInButton(gasButton, rawX, rawY, slop)) return VBTN_GAS;
-        if (isPointInButton(brakeButton, rawX, rawY, slop)) return VBTN_BRAKE;
-        if (isPointInButton(steerLeftButton, rawX, rawY, slop)) return VBTN_LEFT;
-        if (isPointInButton(steerRightButton, rawX, rawY, slop)) return VBTN_RIGHT;
-        if (isPointInButton(handbrakeButton, rawX, rawY, slop)) return VBTN_HANDBRAKE;
-        if (isPointInButton(hornButton, rawX, rawY, slop)) return VBTN_HORN;
-        if (isPointInButton(exitVehicleButton, rawX, rawY, slop)) return VBTN_EXIT;
-        return VBTN_NONE;
-    }
-
-    private boolean handleVehicleControlsTouch(MotionEvent event) {
-        if (steeringArrowsView == null || steeringArrowsView.getVisibility() != View.VISIBLE
-                || !event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
-            if (vehiclePointerMap.size() > 0) resetVirtualSteering();
-            return false;
-        }
-        final int action = event.getActionMasked();
-        final int actionIdx = event.getActionIndex();
-        boolean touchedOurControl = false;
-
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            int pointerId = event.getPointerId(actionIdx);
-            float rawX = event.getX(actionIdx) + event.getRawX() - event.getX(0);
-            float rawY = event.getY(actionIdx) + event.getRawY() - event.getY(0);
-            int btn = hitTestVehicleButton(rawX, rawY);
-            if (btn != VBTN_NONE) {
-                vehiclePointerMap.put(pointerId, btn);
-                touchedOurControl = true;
+        controlsOverlay = new GenesisControlsOverlay(this, new GenesisControlsOverlay.Listener() {
+            @Override
+            public void onVehicleControls(int steering, int accelerate, int brake, boolean handBrake, boolean horn) {
+                if (!clientReady) return;
+                try { nativeSetVirtualVehicleControls(steering, accelerate, brake, handBrake, horn); }
+                catch (UnsatisfiedLinkError ignored) {}
             }
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            float offX = event.getRawX() - event.getX(0);
-            float offY = event.getRawY() - event.getY(0);
-            for (int i = 0; i < event.getPointerCount(); ++i) {
-                int pointerId = event.getPointerId(i);
-                int prev = vehiclePointerMap.get(pointerId, VBTN_NONE);
-                if (prev != VBTN_NONE) {
-                    int nowBtn = hitTestVehicleButton(event.getX(i) + offX, event.getY(i) + offY);
-                    if (nowBtn != prev) {
-                        if (nowBtn != VBTN_NONE) vehiclePointerMap.put(pointerId, nowBtn);
-                        else vehiclePointerMap.delete(pointerId);
-                    }
-                    touchedOurControl = true;
-                }
-            }
-        } else if (action == MotionEvent.ACTION_POINTER_UP) {
-            int pointerId = event.getPointerId(actionIdx);
-            if (vehiclePointerMap.indexOfKey(pointerId) >= 0) {
-                vehiclePointerMap.delete(pointerId);
-                touchedOurControl = true;
-            }
-        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            if (vehiclePointerMap.size() > 0) {
-                vehiclePointerMap.clear();
-                touchedOurControl = true;
-            }
-        }
 
-        if (touchedOurControl) {
-            applyVirtualVehicleControlState();
-            // Consume only when all active pointers are owned by our overlay; otherwise let
-            // non-button pointers (e.g. camera drag) keep reaching the game surface smoothly.
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                return vehiclePointerMap.size() == 0 && event.getPointerCount() == 1;
+            @Override
+            public void onExitVehicle(boolean pressed) {
+                if (!clientReady) return;
+                try { nativeSetVirtualExitVehicle(pressed); }
+                catch (UnsatisfiedLinkError ignored) {}
             }
-            return vehiclePointerMap.size() == event.getPointerCount();
-        }
-        return false;
-    }
 
-    private void setVehicleBtnVisual(Button button, boolean active, int activeFill, int activeStroke) {
-        if (button == null) return;
-        button.setBackground(active
-                ? vehicleButtonBg(activeFill, activeStroke)
-                : vehicleButtonBg(0x99111827, 0x6694A3B8));
-        button.setScaleX(active ? 0.94f : 1.0f);
-        button.setScaleY(active ? 0.94f : 1.0f);
-    }
-
-    private void applyVirtualVehicleControlState() {
-        boolean left = false, right = false, gas = false, brake = false, hb = false, horn = false, exit = false;
-        for (int i = 0; i < vehiclePointerMap.size(); ++i) {
-            switch (vehiclePointerMap.valueAt(i)) {
-                case VBTN_LEFT: left = true; break;
-                case VBTN_RIGHT: right = true; break;
-                case VBTN_GAS: gas = true; break;
-                case VBTN_BRAKE: brake = true; break;
-                case VBTN_HANDBRAKE: hb = true; break;
-                case VBTN_HORN: horn = true; break;
-                case VBTN_EXIT: exit = true; break;
-                default: break;
+            @Override
+            public void onEnterVehicle() {
+                if (!clientReady) return;
+                try {
+                    nativeKeyEvent("f", true);
+                    mapHandler.postDelayed(() -> {
+                        if (clientReady) {
+                            try { nativeKeyEvent("f", false); } catch (UnsatisfiedLinkError ignored) {}
+                        }
+                    }, 90L);
+                } catch (UnsatisfiedLinkError ignored) {}
             }
-        }
-        setVehicleBtnVisual(steerLeftButton, left, 0xCC0EA5E9, 0xFF7DD3FC);
-        setVehicleBtnVisual(steerRightButton, right, 0xCC0EA5E9, 0xFF7DD3FC);
-        setVehicleBtnVisual(gasButton, gas, 0xCC10B981, 0xFF6EE7B7);
-        setVehicleBtnVisual(brakeButton, brake, 0xCCEF4444, 0xFFFCA5A5);
-        setVehicleBtnVisual(handbrakeButton, hb, 0xCCF59E0B, 0xFFFCD34D);
-        setVehicleBtnVisual(hornButton, horn, 0xCC38BDF8, 0xFFBAE6FD);
-        setVehicleBtnVisual(exitVehicleButton, exit, 0xCCDC2626, 0xFFFCA5A5);
 
-        int steer = (right ? 128 : 0) - (left ? 128 : 0);
-        int accel = gas ? 255 : 0;
-        int brk = brake ? 255 : 0;
-        boolean driveChanged = (steer != lastVirtSteer || accel != lastVirtAccel || brk != lastVirtBrake
-                || hb != lastVirtHandBrake || horn != lastVirtHorn);
-        boolean exitChanged = (exit != lastVirtExit);
-        if (!driveChanged && !exitChanged) return;
-        lastVirtSteer = steer;
-        lastVirtAccel = accel;
-        lastVirtBrake = brk;
-        lastVirtHandBrake = hb;
-        lastVirtHorn = horn;
-        lastVirtExit = exit;
-        if (!clientReady) return;
-        try {
-            if (driveChanged) nativeSetVirtualVehicleControls(steer, accel, brk, hb, horn);
-            if (exitChanged) nativeSetVirtualExitVehicle(exit);
-        } catch (UnsatisfiedLinkError ignored) {}
+            @Override
+            public void onWalk(int x, int y) {
+                if (!clientReady) return;
+                try { nativeSetVirtualWalk(x, y); }
+                catch (UnsatisfiedLinkError ignored) {}
+            }
+
+            @Override
+            public void onOnFootActions(boolean sprint, boolean jump, boolean attack, boolean duck, boolean aim) {
+                if (!clientReady) return;
+                try { nativeSetVirtualOnFootActions(sprint, jump, attack, duck, aim); }
+                catch (UnsatisfiedLinkError ignored) {}
+            }
+        });
+        controlsOverlay.setCutoutInsets(cutoutLeft, cutoutRight, cutoutBottom);
+        controlsOverlay.setVisibility(View.GONE);
+        controlsOverlay.setElevation(dp(HUD_ELEVATION_DP));
+        addContentView(controlsOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     private void resetVirtualSteering() {
-        vehiclePointerMap.clear();
-        applyVirtualVehicleControlState();
+        if (controlsOverlay != null) controlsOverlay.resetAll();
     }
 
     private void startSteeringPoll() {
         if (clientReady) {
-            try {
-                nativeSetSteeringArrowsEnabled(true);
-            } catch (UnsatisfiedLinkError ignored) {}
+            try { nativeSetSteeringArrowsEnabled(true); } catch (UnsatisfiedLinkError ignored) {}
         }
         if (!steeringPollRunning) {
             steeringPollRunning = true;
@@ -634,9 +415,7 @@ public final class EngineHostActivity extends GTASA {
     private void stopSteeringPoll() {
         steeringPollRunning = false;
         mapHandler.removeCallbacks(steeringPollTask);
-        resetVirtualSteering();
-        if (steeringArrowsView != null) steeringArrowsView.setVisibility(View.GONE);
-        if (vehicleRightControlsView != null) vehicleRightControlsView.setVisibility(View.GONE);
+        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false);
     }
     // Keeps the Wi-Fi radio out of power save while the game runs. Device 2026-11-14 04:30:57 (UTC-3): traffic stopped in
     // both directions at once while client and server kept running; the server timed the phone out 6 s later
@@ -761,8 +540,7 @@ public final class EngineHostActivity extends GTASA {
         voiceButtonHeld = false;
         setVoiceTransmitActive(false);
         resetVirtualSteering();
-        if (steeringArrowsView != null) steeringArrowsView.setVisibility(View.GONE);
-        if (vehicleRightControlsView != null) vehicleRightControlsView.setVisibility(View.GONE);
+        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false);
         super.onPause();
     }
 
@@ -1125,17 +903,8 @@ public final class EngineHostActivity extends GTASA {
             closeParams.rightMargin = dp(16) + cutoutRight;
             playerMapClose.setLayoutParams(closeParams);
         }
-        if (steeringArrowsView != null) {
-            FrameLayout.LayoutParams steerParams = (FrameLayout.LayoutParams) steeringArrowsView.getLayoutParams();
-            steerParams.leftMargin = dp(24) + cutoutLeft;
-            steerParams.bottomMargin = dp(32) + cutoutBottom;
-            steeringArrowsView.setLayoutParams(steerParams);
-        }
-        if (vehicleRightControlsView != null) {
-            FrameLayout.LayoutParams rightParams = (FrameLayout.LayoutParams) vehicleRightControlsView.getLayoutParams();
-            rightParams.rightMargin = dp(24) + cutoutRight;
-            rightParams.bottomMargin = dp(28) + cutoutBottom;
-            vehicleRightControlsView.setLayoutParams(rightParams);
+        if (controlsOverlay != null) {
+            controlsOverlay.setCutoutInsets(cutoutLeft, cutoutRight, cutoutBottom);
         }
     }
 
@@ -1354,10 +1123,8 @@ public final class EngineHostActivity extends GTASA {
             }
             voiceButtonView.setVisibility(!hidden && voiceEnabled ? View.VISIBLE : View.GONE);
         }
-        if (hidden && (steeringArrowsView != null || vehicleRightControlsView != null)) {
-            if (steeringArrowsView != null) steeringArrowsView.setVisibility(View.GONE);
-            if (vehicleRightControlsView != null) vehicleRightControlsView.setVisibility(View.GONE);
-            resetVirtualSteering();
+        if (hidden && controlsOverlay != null) {
+            controlsOverlay.updateState(false, false, false);
         }
         closeKeyList();
     }
@@ -3048,7 +2815,7 @@ public final class EngineHostActivity extends GTASA {
             dxOverlay.getLocationOnScreen(origin);
             dxOverlay.noteTouchY(event.getRawY() - origin[1]);
         }
-        if (handleVehicleControlsTouch(event)) {
+        if (controlsOverlay != null && controlsOverlay.handleTouchEvent(event)) {
             return true;
         }
         return super.dispatchTouchEvent(event);

@@ -1646,6 +1646,23 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualExitVehic
 }
 
 JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualWalk(JNIEnv*, jobject, jint x, jint y) {
+    WorldRPG::Game::SetVirtualWalk(x, y);
+}
+
+JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualOnFootActions(
+        JNIEnv*, jobject, jboolean sprint, jboolean jump, jboolean attack, jboolean duck, jboolean aim) {
+    WorldRPG::Game::SetVirtualOnFootActions(
+        sprint == JNI_TRUE, jump == JNI_TRUE, attack == JNI_TRUE, duck == JNI_TRUE, aim == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeLocalNearVehicle(JNIEnv*, jobject) {
+    return WorldRPG::Game::LocalNearVehicle() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetSteeringArrowsEnabled(JNIEnv*, jobject, jboolean enabled) {
     WorldRPG::Game::SetSteeringArrowsEnabled(enabled == JNI_TRUE);
 }

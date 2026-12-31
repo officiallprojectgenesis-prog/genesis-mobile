@@ -23,6 +23,15 @@ void SetVirtualHorn(bool pressed);
 bool VirtualHorn();
 void SetVirtualExitVehicle(bool pressed);
 bool VirtualExitVehicle();
+void SetVirtualWalk(int x, int y);
+int VirtualWalkX();
+int VirtualWalkY();
+void SetVirtualOnFootActions(bool sprint, bool jump, bool attack, bool duck, bool aim);
+bool VirtualSprint();
+bool VirtualJump();
+bool VirtualAttack();
+bool VirtualDuck();
+bool VirtualAim();
 void SetSteeringArrowsEnabled(bool enabled);
 bool SteeringArrowsEnabled();
 

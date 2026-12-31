@@ -2870,12 +2870,18 @@ static void DiagTouchWidgets(void* vehicle) {
     ENGINE_LOGI("DIAG widgets %s", now.c_str());
 }
 
-// Hides the native GTA SA Mobile Enter/Exit Car button while on foot if no vehicle is within enter range.
+static std::atomic<bool> g_nearVehicle{false};
+
+// Hides the native GTA SA Mobile buttons when the unified Project Genesis multi-touch overlay is active,
+// and updates g_nearVehicle so our custom CAR button shows only within enter range.
 static void UpdateEnterCarWidgetVisibility(void* vehicle) {
     static void* library = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
     static auto* widgets = library ? static_cast<unsigned char* const*>(
         dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
     static void* enterCarDraw = library ? dlsym(library, "_ZN21CWidgetButtonEnterCar4DrawEv") : nullptr;
+    static void* btnDraw = library ? dlsym(library, "_ZN13CWidgetButton4DrawEv") : nullptr;
+    static void* animBtnDraw = library ? dlsym(library, "_ZN21CWidgetButtonAnimated4DrawEv") : nullptr;
+    static void* hydraBtnDraw = library ? dlsym(library, "_ZN23CWidgetButtonHydraulics4DrawEv") : nullptr;
     if (!widgets || !enterCarDraw) return;
 
     bool shouldShow = (vehicle != nullptr);
@@ -2897,28 +2903,32 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
             }
         }
     }
+    g_nearVehicle.store(vehicle == nullptr && shouldShow, std::memory_order_relaxed);
 
+    const bool customUi = WorldRPG::Game::SteeringArrowsEnabled();
     for (size_t i = 0; i < 190; ++i) {
         unsigned char* widget = widgets[i];
         if (!widget) continue;
         auto* vtable = *reinterpret_cast<void* const* const*>(widget);
         if (!vtable) continue;
-        const bool customVehUi = (vehicle != nullptr) && WorldRPG::Game::SteeringArrowsEnabled();
-        if (vtable[5] == enterCarDraw) {
-            if (shouldShow && !customVehUi) {
-                widget[0x59] = 1;
-            } else {
+        void* draw = vtable[5];
+        if (customUi) {
+            // Hide every native GTA button widget (on-foot and in-vehicle) while Project Genesis's
+            // custom multi-touch overlay is active. Leave camera/radar regions untouched.
+            if (draw == enterCarDraw || draw == btnDraw || draw == animBtnDraw || draw == hydraBtnDraw ||
+                i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 31 || i == 172) {
                 widget[0x59] = 0;
                 widget[0x58] = 0;
             }
             continue;
         }
-        // Hide GTA native vehicle controls (Gas 0, Brake 2, Handbrake 3, Horn 4, Exit 7, Extra 18/172)
-        // while the unified multi-touch Project Genesis vehicle controls overlay is active.
-        if (customVehUi &&
-            (i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 172)) {
-            widget[0x59] = 0;
-            widget[0x58] = 0;
+        if (draw == enterCarDraw) {
+            if (shouldShow) {
+                widget[0x59] = 1;
+            } else {
+                widget[0x59] = 0;
+                widget[0x58] = 0;
+            }
         }
     }
 }
@@ -9172,6 +9182,9 @@ uint32_t LocalVehicleId() {
     std::lock_guard<std::mutex> lock(g_remoteMutex);
     return g_localVehicleId;
 }
+bool LocalNearVehicle() {
+    return g_nearVehicle.load(std::memory_order_relaxed);
+}
 bool CopyLocalCar(LocalCarState& out) {
     std::lock_guard<std::mutex> lock(g_remoteMutex);
     if (!g_localCarValid) return false;
@@ -9333,6 +9346,7 @@ int CopyHostedPeds(HostedPed*, int) { return 0; }
 int CopyHostedCars(HostedCar*, int) { return 0; }
 bool ConsumeLocalVehicleEvent(LocalVehicleEvent&) { return false; }
 uint32_t LocalVehicleId() { return 0xFFFFFFFFu; }
+bool LocalNearVehicle() { return false; }
 void AcknowledgeVehicleFire(uint64_t) {}
 bool CopyLocalCar(LocalCarState& out) {
     out = LocalCarState{};

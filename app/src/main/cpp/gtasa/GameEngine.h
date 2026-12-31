@@ -517,6 +517,8 @@ struct LocalVehicleEvent {
 bool ConsumeLocalVehicleEvent(LocalVehicleEvent& out);
 // Server ElementID of the vehicle the local player is in, or 0xFFFFFFFF when on foot or in an unmapped car.
 uint32_t LocalVehicleId();
+// True when on foot and within enter range of a streamed-in vehicle.
+bool LocalNearVehicle();
 // The local player's own car, for PLAYER_VEHICLE_PURESYNC (packet 33, driver). Sampled on the game thread in
 // WatchLocalVehicle with SampleHostedCar, so the units match HostedCar: rotation in degrees [0, 360), move and
 // turn speed per frame from the body. health is CVehicle::m_fHealth (+0x634).

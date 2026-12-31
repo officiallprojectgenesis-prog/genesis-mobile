@@ -82,6 +82,13 @@ std::atomic<int> g_virtualBrake{0};
 std::atomic<bool> g_virtualHandBrake{false};
 std::atomic<bool> g_virtualHorn{false};
 std::atomic<bool> g_virtualExitVehicle{false};
+std::atomic<int> g_virtualWalkX{0};
+std::atomic<int> g_virtualWalkY{0};
+std::atomic<bool> g_virtualSprint{false};
+std::atomic<bool> g_virtualJump{false};
+std::atomic<bool> g_virtualAttack{false};
+std::atomic<bool> g_virtualDuck{false};
+std::atomic<bool> g_virtualAim{false};
 std::atomic<bool> g_steeringArrowsEnabled{true};
 
 template <size_t I>
@@ -117,6 +124,8 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
     // RemotePlayerProcessControl). That pad belongs to the remote player, so the local toggles do not apply to it.
     if (InRemoteControlContext()) return raw;
     if (g_steeringArrowsEnabled.load(std::memory_order_relaxed)) {
+        const uint32_t veh = LocalVehicleId();
+        const bool inVeh = (veh != 0 && veh != 0xFFFFFFFFu);
         if constexpr (kRows[I].getter == Getter::SteeringLeftRight) {
             raw = g_virtualSteering.load(std::memory_order_relaxed);
         } else if constexpr (kRows[I].getter == Getter::Accelerate ||
@@ -127,8 +136,7 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
                              kRows[I].getter == Getter::HornJustDown ||
                              kRows[I].getter == Getter::ExitVehicle ||
                              kRows[I].getter == Getter::ExitVehicleJustDown) {
-            const uint32_t veh = LocalVehicleId();
-            if (veh != 0 && veh != 0xFFFFFFFFu) {
+            if (inVeh) {
                 if constexpr (kRows[I].getter == Getter::Accelerate) {
                     raw = g_virtualAccelerate.load(std::memory_order_relaxed);
                 } else if constexpr (kRows[I].getter == Getter::AccelerateJustDown) {
@@ -143,6 +151,44 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
                 } else if constexpr (kRows[I].getter == Getter::ExitVehicle ||
                                      kRows[I].getter == Getter::ExitVehicleJustDown) {
                     raw = g_virtualExitVehicle.load(std::memory_order_relaxed) ? 1 : 0;
+                }
+            }
+        } else if constexpr (kRows[I].getter == Getter::PedWalkLeftRight ||
+                             kRows[I].getter == Getter::PedWalkUpDown ||
+                             kRows[I].getter == Getter::Sprint ||
+                             kRows[I].getter == Getter::SprintJustDown ||
+                             kRows[I].getter == Getter::Jump ||
+                             kRows[I].getter == Getter::JumpJustDown ||
+                             kRows[I].getter == Getter::MeleeAttack ||
+                             kRows[I].getter == Getter::MeleeAttackJustDown ||
+                             kRows[I].getter == Getter::Weapon ||
+                             kRows[I].getter == Getter::WeaponJustDown ||
+                             kRows[I].getter == Getter::Duck ||
+                             kRows[I].getter == Getter::DuckJustDown ||
+                             kRows[I].getter == Getter::Target ||
+                             kRows[I].getter == Getter::EnterTargeting) {
+            if (!inVeh) {
+                if constexpr (kRows[I].getter == Getter::PedWalkLeftRight) {
+                    raw = g_virtualWalkX.load(std::memory_order_relaxed);
+                } else if constexpr (kRows[I].getter == Getter::PedWalkUpDown) {
+                    raw = g_virtualWalkY.load(std::memory_order_relaxed);
+                } else if constexpr (kRows[I].getter == Getter::Sprint ||
+                                     kRows[I].getter == Getter::SprintJustDown) {
+                    raw = g_virtualSprint.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::Jump ||
+                                     kRows[I].getter == Getter::JumpJustDown) {
+                    raw = g_virtualJump.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::MeleeAttack ||
+                                     kRows[I].getter == Getter::MeleeAttackJustDown ||
+                                     kRows[I].getter == Getter::Weapon ||
+                                     kRows[I].getter == Getter::WeaponJustDown) {
+                    raw = g_virtualAttack.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::Duck ||
+                                     kRows[I].getter == Getter::DuckJustDown) {
+                    raw = g_virtualDuck.load(std::memory_order_relaxed) ? 1 : 0;
+                } else if constexpr (kRows[I].getter == Getter::Target ||
+                                     kRows[I].getter == Getter::EnterTargeting) {
+                    raw = g_virtualAim.load(std::memory_order_relaxed) ? 1 : 0;
                 }
             }
         }
@@ -209,6 +255,30 @@ bool VirtualHorn() { return g_virtualHorn.load(std::memory_order_relaxed); }
 void SetVirtualExitVehicle(bool pressed) { g_virtualExitVehicle.store(pressed, std::memory_order_relaxed); }
 bool VirtualExitVehicle() { return g_virtualExitVehicle.load(std::memory_order_relaxed); }
 
+void SetVirtualWalk(int x, int y) {
+    if (x < -128) x = -128;
+    if (x > 128) x = 128;
+    if (y < -128) y = -128;
+    if (y > 128) y = 128;
+    g_virtualWalkX.store(x, std::memory_order_relaxed);
+    g_virtualWalkY.store(y, std::memory_order_relaxed);
+}
+int VirtualWalkX() { return g_virtualWalkX.load(std::memory_order_relaxed); }
+int VirtualWalkY() { return g_virtualWalkY.load(std::memory_order_relaxed); }
+
+void SetVirtualOnFootActions(bool sprint, bool jump, bool attack, bool duck, bool aim) {
+    g_virtualSprint.store(sprint, std::memory_order_relaxed);
+    g_virtualJump.store(jump, std::memory_order_relaxed);
+    g_virtualAttack.store(attack, std::memory_order_relaxed);
+    g_virtualDuck.store(duck, std::memory_order_relaxed);
+    g_virtualAim.store(aim, std::memory_order_relaxed);
+}
+bool VirtualSprint() { return g_virtualSprint.load(std::memory_order_relaxed); }
+bool VirtualJump() { return g_virtualJump.load(std::memory_order_relaxed); }
+bool VirtualAttack() { return g_virtualAttack.load(std::memory_order_relaxed); }
+bool VirtualDuck() { return g_virtualDuck.load(std::memory_order_relaxed); }
+bool VirtualAim() { return g_virtualAim.load(std::memory_order_relaxed); }
+
 void SetSteeringArrowsEnabled(bool enabled) { g_steeringArrowsEnabled.store(enabled, std::memory_order_relaxed); }
 bool SteeringArrowsEnabled() { return g_steeringArrowsEnabled.load(std::memory_order_relaxed); }
 
@@ -228,6 +298,15 @@ void SetVirtualHorn(bool) {}
 bool VirtualHorn() { return false; }
 void SetVirtualExitVehicle(bool) {}
 bool VirtualExitVehicle() { return false; }
+void SetVirtualWalk(int, int) {}
+int VirtualWalkX() { return 0; }
+int VirtualWalkY() { return 0; }
+void SetVirtualOnFootActions(bool, bool, bool, bool, bool) {}
+bool VirtualSprint() { return false; }
+bool VirtualJump() { return false; }
+bool VirtualAttack() { return false; }
+bool VirtualDuck() { return false; }
+bool VirtualAim() { return false; }
 void SetSteeringArrowsEnabled(bool) {}
 bool SteeringArrowsEnabled() { return true; }
 
