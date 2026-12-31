@@ -9,4 +9,11 @@ namespace WorldRPG::Game {
 bool InstallControlMask();
 bool ControlMaskReady();
 
+// On-screen steering arrows (-128 left, 0 neutral, +128 right). Applied to both GTA's
+// CPad::GetSteeringLeftRight PLT slot and outbound vehicle sync when non-zero.
+void SetVirtualSteering(int value);
+int VirtualSteering();
+void SetSteeringArrowsEnabled(bool enabled);
+bool SteeringArrowsEnabled();
+
 }  // namespace WorldRPG::Game

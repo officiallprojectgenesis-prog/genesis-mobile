@@ -304,6 +304,144 @@ public final class EngineHostActivity extends GTASA {
     private native int[] nativeGetGameSetting(int index);
     private native void nativeDropConnection();
     private native String nativeMapSnapshot();
+    private native void nativeSetVirtualSteering(int value);
+    private native void nativeSetSteeringArrowsEnabled(boolean enabled);
+    private native boolean nativeLocalInVehicle();
+    private LinearLayout steeringArrowsView;
+    private Button steerLeftButton;
+    private Button steerRightButton;
+    private boolean steerLeftDown;
+    private boolean steerRightDown;
+    private boolean steeringPollRunning;
+    private final Runnable steeringPollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!steeringPollRunning || isFinishing() || isDestroyed()) {
+                steeringPollRunning = false;
+                return;
+            }
+            boolean show = false;
+            if (clientReady && foreground) {
+                try {
+                    show = !hudRowHidden
+                            && !visible(mtaPause)
+                            && !visible(settingsView)
+                            && !visible(chatInputBar)
+                            && !isPlayerMapShowing()
+                            && nativeLocalInVehicle();
+                } catch (UnsatisfiedLinkError ignored) {
+                    show = false;
+                }
+            }
+            if (steeringArrowsView != null) {
+                int target = show ? View.VISIBLE : View.GONE;
+                if (steeringArrowsView.getVisibility() != target) {
+                    steeringArrowsView.setVisibility(target);
+                    if (!show) resetVirtualSteering();
+                }
+            }
+            mapHandler.postDelayed(this, 150L);
+        }
+    };
+
+    private void installSteeringArrows() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setVisibility(View.GONE);
+        row.setElevation(dp(HUD_ELEVATION_DP));
+
+        Button left = makeSteeringArrowButton("\u25C0", true);
+        Button right = makeSteeringArrowButton("\u25B6", false);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(dp(68), dp(68));
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(dp(68), dp(68));
+        rightLp.leftMargin = dp(12);
+        row.addView(left, leftLp);
+        row.addView(right, rightLp);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        params.leftMargin = dp(28) + cutoutLeft;
+        params.bottomMargin = dp(36) + cutoutBottom;
+        addContentView(row, params);
+        steeringArrowsView = row;
+        steerLeftButton = left;
+        steerRightButton = right;
+    }
+
+    private Button makeSteeringArrowButton(String label, boolean isLeft) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(0xFFF8FAFC);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        button.setPadding(0, 0, 0, 0);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setBackground(hudButtonBackground());
+        button.setSoundEffectsEnabled(false);
+        button.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            boolean pressed;
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                pressed = true;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_UP) {
+                pressed = false;
+            } else {
+                return true;
+            }
+            if (isLeft) {
+                steerLeftDown = pressed;
+            } else {
+                steerRightDown = pressed;
+            }
+            v.setAlpha(pressed ? 0.65f : 1.0f);
+            pushVirtualSteering();
+            return true;
+        });
+        return button;
+    }
+
+    private void pushVirtualSteering() {
+        if (!clientReady) return;
+        int value = (steerRightDown ? 128 : 0) - (steerLeftDown ? 128 : 0);
+        try {
+            nativeSetVirtualSteering(value);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private void resetVirtualSteering() {
+        steerLeftDown = false;
+        steerRightDown = false;
+        if (steerLeftButton != null) steerLeftButton.setAlpha(1.0f);
+        if (steerRightButton != null) steerRightButton.setAlpha(1.0f);
+        pushVirtualSteering();
+    }
+
+    private void startSteeringPoll() {
+        if (clientReady) {
+            try {
+                nativeSetSteeringArrowsEnabled(true);
+            } catch (UnsatisfiedLinkError ignored) {}
+        }
+        if (!steeringPollRunning) {
+            steeringPollRunning = true;
+            mapHandler.removeCallbacks(steeringPollTask);
+            mapHandler.post(steeringPollTask);
+        }
+    }
+
+    private void stopSteeringPoll() {
+        steeringPollRunning = false;
+        mapHandler.removeCallbacks(steeringPollTask);
+        resetVirtualSteering();
+        if (steeringArrowsView != null) steeringArrowsView.setVisibility(View.GONE);
+    }
     // Keeps the Wi-Fi radio out of power save while the game runs. Device 2026-11-14 04:30:57 (UTC-3): traffic stopped in
     // both directions at once while client and server kept running; the server timed the phone out 6 s later
     // (PLAYER_TIMEOUT, shim "MOBILE CLIENT REMOVED slot 0 packet 6"). A dozing radio drops UDP that way.
@@ -426,6 +564,8 @@ public final class EngineHostActivity extends GTASA {
         releaseHardwareInput();
         voiceButtonHeld = false;
         setVoiceTransmitActive(false);
+        resetVirtualSteering();
+        if (steeringArrowsView != null) steeringArrowsView.setVisibility(View.GONE);
         super.onPause();
     }
 
@@ -456,6 +596,7 @@ public final class EngineHostActivity extends GTASA {
             return;
         }
         clientReady = true;
+        startSteeringPoll();
         int[] screen = measureDxViewport();
         interfaceScalePercent = InterfaceScaleSettings.read(this);
         reportDxScreen(screen[0], screen[1]);
@@ -692,6 +833,7 @@ public final class EngineHostActivity extends GTASA {
         });
         addContentView(voiceButton, new FrameLayout.LayoutParams(dp(40), dp(40)));
         voiceButtonView = voiceButton;
+        installSteeringArrows();
         installKeyList();
         GameSettingsView.applyHudSettings(this, settingsHost);
 
@@ -785,6 +927,12 @@ public final class EngineHostActivity extends GTASA {
             closeParams.topMargin = dp(16) + cutoutTop;
             closeParams.rightMargin = dp(16) + cutoutRight;
             playerMapClose.setLayoutParams(closeParams);
+        }
+        if (steeringArrowsView != null) {
+            FrameLayout.LayoutParams steerParams = (FrameLayout.LayoutParams) steeringArrowsView.getLayoutParams();
+            steerParams.leftMargin = dp(28) + cutoutLeft;
+            steerParams.bottomMargin = dp(36) + cutoutBottom;
+            steeringArrowsView.setLayoutParams(steerParams);
         }
     }
 
@@ -1002,6 +1150,10 @@ public final class EngineHostActivity extends GTASA {
                 voiceButtonView.setBackground(hudButtonBackground());
             }
             voiceButtonView.setVisibility(!hidden && voiceEnabled ? View.VISIBLE : View.GONE);
+        }
+        if (hidden && steeringArrowsView != null) {
+            steeringArrowsView.setVisibility(View.GONE);
+            resetVirtualSteering();
         }
         closeKeyList();
     }
@@ -2565,6 +2717,7 @@ public final class EngineHostActivity extends GTASA {
 
     @Override
     public void onDestroy() {
+        stopSteeringPoll();
         releaseHardwareInput();
         for (Integer id : new java.util.ArrayList<>(sounds.keySet())) stopUrlSound(Integer.toString(id));
         for (android.media.audiofx.Visualizer vis : soundVisualizers.values()) {

@@ -1625,6 +1625,22 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeGetGameSetting(JNIE
     return out;
 }
 
+JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualSteering(JNIEnv*, jobject, jint value) {
+    WorldRPG::Game::SetVirtualSteering(value);
+}
+
+JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetSteeringArrowsEnabled(JNIEnv*, jobject, jboolean enabled) {
+    WorldRPG::Game::SetSteeringArrowsEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeLocalInVehicle(JNIEnv*, jobject) {
+    const uint32_t veh = WorldRPG::Game::LocalVehicleId();
+    return (veh != 0 && veh != 0xFFFFFFFFu) ? JNI_TRUE : JNI_FALSE;
+}
+
 // The keys scripts have bound ("e|F1|p"), for the on-screen key list.
 JNIEXPORT jstring JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeBoundKeys(JNIEnv* env, jobject) {

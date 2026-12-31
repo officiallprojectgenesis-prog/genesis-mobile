@@ -292,6 +292,12 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
         placeholder.pixels = {0xFFFFFFFFu};
         image = &placeholder;
         texKey = "__pending__";
+        static int pendingDiag = 0;
+        if (pendingDiag++ < 16) {
+            WSH_LOGI("Plate pending shader=%u tex='%s' texCount=%zu rev=%llu",
+                     shaderId, texName.c_str(), snap.textures.size(),
+                     static_cast<unsigned long long>(snap.revision));
+        }
     }
 
     std::lock_guard<std::mutex> lock(g_rwCacheMutex);

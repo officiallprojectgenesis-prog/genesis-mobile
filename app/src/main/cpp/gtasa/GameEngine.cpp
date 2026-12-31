@@ -13,6 +13,7 @@
 #include "RenderGuard.h"
 #include "WorldShaderHook.h"
 #include "WorldNativeHooks.h"
+#include "ControlMask.h"
 #include "GTASAOffsets.h"
 #include "../shared/ServerWorld.h"
 #include "../shared/EngineAssets.h"
@@ -1063,7 +1064,10 @@ static void SamplePadControls(const TaskFns& api, LocalCarState& c) {
     // applied here. Desktop sends the pad after CClientPad::ProcessAllToggledControls (CClientPad.cpp:781-870).
     using Controls::Getter;
     using Controls::MaskGetter;
-    if (api.padSteering) c.steering = static_cast<int16_t>(std::clamp(MaskGetter(Getter::SteeringLeftRight, api.padSteering(pad)), -128, 128));
+    if (api.padSteering) {
+        int steerRaw = SteeringArrowsEnabled() ? VirtualSteering() : api.padSteering(pad);
+        c.steering = static_cast<int16_t>(std::clamp(MaskGetter(Getter::SteeringLeftRight, steerRaw), -128, 128));
+    }
     if (api.padAccelerate) c.accelerate = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Accelerate, api.padAccelerate(pad)), 0, 255));
     if (api.padBrake) c.brake = static_cast<uint8_t>(std::clamp(MaskGetter(Getter::Brake, api.padBrake(pad)), 0, 255));
     if (api.padHandBrake) c.handBrake = MaskGetter(Getter::HandBrake, api.padHandBrake(pad)) != 0;
@@ -2759,6 +2763,25 @@ static void SampleVehicleTouchControlBounds(bool inVehicle) {
         return result;
     }();
     if (!native.screen || !native.widgets) return;
+    if (native.steerDraw) {
+        static bool s_steerHookTried = false;
+        static void (*s_origSteerDraw)(void*) = nullptr;
+        static Hook::MemoryPatcher s_steerDrawPatcher;
+        if (!s_steerHookTried) {
+            s_steerHookTried = true;
+            auto hook = [](void* self) {
+                if (WorldRPG::Game::SteeringArrowsEnabled()) return;
+                if (s_origSteerDraw) s_origSteerDraw(self);
+            };
+            const auto res = s_steerDrawPatcher.installHook(
+                reinterpret_cast<uintptr_t>(native.steerDraw),
+                reinterpret_cast<uintptr_t>(static_cast<void (*)(void*)>(hook)));
+            if (res.success && res.trampolineAddress) {
+                s_origSteerDraw = reinterpret_cast<void (*)(void*)>(res.trampolineAddress);
+                ENGINE_LOGI("SteeringArrows: hid CWidgetRegionSteer::Draw at %p", native.steerDraw);
+            }
+        }
+    }
 
     // CWidget::SetScreenRect (0x373134, 0x373174) reads the render width and height from RsGlobal.
     int32_t screen[2];

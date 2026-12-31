@@ -76,6 +76,8 @@ constexpr std::array<Row, 44> kRows = {{
 
 std::array<Original, kRows.size()> g_original{};
 std::atomic<bool> g_ready{false};
+std::atomic<int> g_virtualSteering{0};
+std::atomic<bool> g_steeringArrowsEnabled{true};
 
 template <size_t I>
 int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
@@ -109,6 +111,11 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
     // A remote player's body runs CPlayerPed::ProcessControl on a swapped pad (PlayerPedPort.cpp
     // RemotePlayerProcessControl). That pad belongs to the remote player, so the local toggles do not apply to it.
     if (InRemoteControlContext()) return raw;
+    if constexpr (kRows[I].getter == Getter::SteeringLeftRight) {
+        if (g_steeringArrowsEnabled.load(std::memory_order_relaxed)) {
+            raw = g_virtualSteering.load(std::memory_order_relaxed);
+        }
+    }
     return Controls::MaskGetter(kRows[I].getter, raw);
 }
 
@@ -141,10 +148,23 @@ bool InstallControlMask() {
 
 bool ControlMaskReady() { return g_ready.load(std::memory_order_acquire); }
 
+void SetVirtualSteering(int value) {
+    if (value < -128) value = -128;
+    if (value > 128) value = 128;
+    g_virtualSteering.store(value, std::memory_order_relaxed);
+}
+int VirtualSteering() { return g_virtualSteering.load(std::memory_order_relaxed); }
+void SetSteeringArrowsEnabled(bool enabled) { g_steeringArrowsEnabled.store(enabled, std::memory_order_relaxed); }
+bool SteeringArrowsEnabled() { return g_steeringArrowsEnabled.load(std::memory_order_relaxed); }
+
 #else
 
 bool InstallControlMask() { return false; }
 bool ControlMaskReady() { return false; }
+void SetVirtualSteering(int) {}
+int VirtualSteering() { return 0; }
+void SetSteeringArrowsEnabled(bool) {}
+bool SteeringArrowsEnabled() { return true; }
 
 #endif
 
