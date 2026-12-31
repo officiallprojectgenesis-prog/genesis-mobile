@@ -57,14 +57,84 @@ bool ExpandMacros(std::string& source, const std::map<std::string, std::string>&
     auto definitions = macros;
     std::istringstream lines(source);
     std::string line, expanded;
-    static const std::regex define(R"(^\s*#\s*define\s+(\w+)\s+(.*?)\s*$)");
+    static const std::regex defineVal(R"(^\s*#\s*define\s+(\w+)\s+(.*?)\s*$)");
+    static const std::regex defineEmpty(R"(^\s*#\s*define\s+(\w+)\s*$)");
+    static const std::regex undefRe(R"(^\s*#\s*undef\s+(\w+)\s*$)");
+    static const std::regex ifdefRe(R"(^\s*#\s*ifdef\s+(\w+)\s*$)");
+    static const std::regex ifndefRe(R"(^\s*#\s*ifndef\s+(\w+)\s*$)");
+    static const std::regex ifRe(R"(^\s*#\s*if\s+(.*?)\s*$)");
+    static const std::regex elifRe(R"(^\s*#\s*elif\s+(.*?)\s*$)");
+    static const std::regex elseRe(R"(^\s*#\s*else\s*$)");
+    static const std::regex endifRe(R"(^\s*#\s*endif\s*$)");
+    static const std::regex pragmaRe(R"(^\s*#\s*(pragma|include|line)\b.*$)");
+
+    struct CondFrame {
+        bool parentActive = true;
+        bool active = true;
+        bool taken = true;
+    };
+    std::vector<CondFrame> condStack;
+    auto isActive = [&]() { return condStack.empty() || condStack.back().active; };
+    auto evalSimple = [&](const std::string& expr) {
+        std::string trimmed = expr;
+        trimmed.erase(0, trimmed.find_first_not_of(" \t\r\n"));
+        if (auto last = trimmed.find_last_not_of(" \t\r\n"); last != std::string::npos) trimmed.erase(last + 1);
+        if (trimmed == "0" || trimmed == "false" || trimmed == "FALSE") return false;
+        if (trimmed == "1" || trimmed == "true" || trimmed == "TRUE") return true;
+        static const std::regex definedRe(R"(^defined\s*\(?\s*(\w+)\s*\)?$)");
+        std::smatch m;
+        if (std::regex_match(trimmed, m, definedRe)) return definitions.count(m[1]) > 0;
+        if (auto it = definitions.find(trimmed); it != definitions.end()) {
+            return it->second != "0" && !it->second.empty();
+        }
+        return false;
+    };
+
     while (std::getline(lines, line)) {
         std::smatch match;
-        if (std::regex_match(line, match, define)) {
+        if (std::regex_match(line, match, ifdefRe)) {
+            const bool parent = isActive();
+            const bool cond = definitions.count(match[1]) > 0;
+            condStack.push_back({parent, parent && cond, cond});
+        } else if (std::regex_match(line, match, ifndefRe)) {
+            const bool parent = isActive();
+            const bool cond = definitions.count(match[1]) == 0;
+            condStack.push_back({parent, parent && cond, cond});
+        } else if (std::regex_match(line, match, ifRe)) {
+            const bool parent = isActive();
+            const bool cond = evalSimple(match[1]);
+            condStack.push_back({parent, parent && cond, cond});
+        } else if (std::regex_match(line, match, elifRe)) {
+            if (!condStack.empty()) {
+                auto& top = condStack.back();
+                const bool cond = !top.taken && evalSimple(match[1]);
+                top.active = top.parentActive && cond;
+                if (cond) top.taken = true;
+            }
+        } else if (std::regex_match(line, match, elseRe)) {
+            if (!condStack.empty()) {
+                auto& top = condStack.back();
+                top.active = top.parentActive && !top.taken;
+                top.taken = true;
+            }
+        } else if (std::regex_match(line, match, endifRe)) {
+            if (!condStack.empty()) condStack.pop_back();
+        } else if (std::regex_match(line, match, pragmaRe)) {
+            continue;
+        } else if (!isActive()) {
+            continue;
+        } else if (std::regex_match(line, match, defineVal)) {
             if (!definitions.count(match[1])) definitions[match[1]] = match[2];
+        } else if (std::regex_match(line, match, defineEmpty)) {
+            if (!definitions.count(match[1])) definitions[match[1]] = "";
+        } else if (std::regex_match(line, match, undefRe)) {
+            definitions.erase(match[1]);
         } else if (line.find('#') != std::string::npos) {
-            diagnostic = "FX preprocessor directive not supported";
-            return false;
+            const size_t firstNonWs = line.find_first_not_of(" \t");
+            if (firstNonWs != std::string::npos && line[firstNonWs] == '#') {
+                continue;
+            }
+            expanded += line + '\n';
         } else {
             expanded += line + '\n';
         }

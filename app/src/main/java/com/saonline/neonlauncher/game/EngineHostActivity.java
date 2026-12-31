@@ -1668,10 +1668,16 @@ public final class EngineHostActivity extends GTASA {
             }
             @Override public void onQuit() {
                 disconnectDialog = null;
-                finish();
+                exitServerCleanly();
             }
         });
         disconnectDialog.show();
+    }
+
+    private void exitServerCleanly() {
+        Log.i(TAG, "Cleanly exiting server (skipping GTA quitAndWait teardown)");
+        EngineDiagnostics.end(this);
+        finishWithoutNativeQuit();
     }
 
     @SuppressWarnings("unused")
@@ -2126,7 +2132,7 @@ public final class EngineHostActivity extends GTASA {
         panel.addView(row);
 
         Button disconnectBtn = pauseButton("სერვერიდან გასვლა", R.drawable.ic_exit_hud,
-                0x26EF4444, 0x45EF4444, 0x66F87171, v -> finish());
+                0x26EF4444, 0x45EF4444, 0x66F87171, v -> exitServerCleanly());
         disconnectBtn.setTextColor(0xFFFCA5A5);
         for (android.graphics.drawable.Drawable d : disconnectBtn.getCompoundDrawables()) {
             if (d != null) d.setTint(0xFFFCA5A5);

@@ -11,6 +11,7 @@
 #include "PlayerPedPort.h"
 #include "PlayerClothesTable.h"
 #include "RenderGuard.h"
+#include "WorldShaderHook.h"
 #include "GTASAOffsets.h"
 #include "../shared/ServerWorld.h"
 #include "../shared/EngineAssets.h"
@@ -6697,6 +6698,7 @@ extern "C" void WorldRPG_NoStoryScript(void*) {
         // Server and client objects into GTA's world (CClientObject streaming), after ServerWorld
         // has published this frame's server objects. Game thread, like the ped and vehicle bodies.
         WorldObjects::Pulse(g_poseX.load(), g_poseY.load(), g_poseZ.load());
+        WorldRPG::Gta::TickWorldShaderReplacements();
         --depth;
         return;
     }

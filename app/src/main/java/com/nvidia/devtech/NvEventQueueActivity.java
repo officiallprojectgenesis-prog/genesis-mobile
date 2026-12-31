@@ -1119,6 +1119,16 @@ public abstract class NvEventQueueActivity extends android.app.Activity implemen
         super.finish();
     }
 
+    protected final void finishWithoutNativeQuit() {
+        // GTA SA 2.10 arm64 can SIGSEGV at libGTASA.so+0xa70c (null deref at 0x10)
+        // when NVEvent quit (event 7) runs while exiting from the pause menu.
+        // Because EngineHostActivity runs in an isolated :engine process that
+        // onDestroy() retires with Process.killProcess(), skipping quitAndWait()
+        // yields a clean exit without a spurious crash dialog.
+        this.engineStopping = true;
+        super.finish();
+    }
+
     @Override // android.app.Activity, android.view.KeyEvent.Callback
     public boolean onKeyDown(int i, android.view.KeyEvent keyEvent) {
         if (i != 24 && i != 25) {
