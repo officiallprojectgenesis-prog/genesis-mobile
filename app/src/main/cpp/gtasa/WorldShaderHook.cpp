@@ -16,8 +16,8 @@
 #include <unordered_map>
 #include <vector>
 
-#define WSH_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WorldRPG_WorldShader", __VA_ARGS__)
-#define WSH_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "WorldRPG_WorldShader", __VA_ARGS__)
+#define WSH_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WorldRPGNeon", "WorldShader: " __VA_ARGS__)
+#define WSH_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "WorldRPGNeon", "WorldShader: " __VA_ARGS__)
 
 namespace WorldRPG::Gta {
 namespace {
@@ -310,9 +310,13 @@ void InstallWorldShaderHook(void* gtasaHandle) {
     if (!drawElements) drawElements = dlsym(gtasaHandle, "emu_glDrawElements");
     void* texSet = dlsym(gtasaHandle, "_Z14emu_TextureSetP9RwTexture");
     if (!texSet) texSet = dlsym(gtasaHandle, "emu_TextureSet");
-    if (!drawElements || !texSet) {
-        WSH_LOGE("DIAG WorldShaderHook: missing symbols emu_glDrawElements=%p emu_TextureSet=%p",
-                 drawElements, texSet);
+    if (!texSet) texSet = dlsym(gtasaHandle, "_Z14emu_TextureSetPv");
+    if (!texSet) texSet = dlsym(gtasaHandle, "_Z14emu_TextureSetP9RwTexturei");
+    if (!texSet) texSet = dlsym(gtasaHandle, "_Z15RQSetTextureSetP9RwTexture");
+    WSH_LOGI("Probed symbols: emu_glDrawElements=%p emu_TextureSet=%p rwReady=%d",
+             drawElements, texSet, g_rw.Ready() ? 1 : 0);
+    if (!texSet && !drawElements) {
+        WSH_LOGE("DIAG missing both emu_glDrawElements and emu_TextureSet");
         WorldShaderRuntime::SetNativeDrawHookInstalled(false);
         return;
     }
@@ -320,28 +324,36 @@ void InstallWorldShaderHook(void* gtasaHandle) {
 #if defined(__ANDROID__) && defined(__aarch64__)
     static Hook::MemoryPatcher drawPatcher;
     static Hook::MemoryPatcher texPatcher;
-    const auto drawHook = drawPatcher.installHook(reinterpret_cast<uintptr_t>(drawElements),
-                                                  reinterpret_cast<uintptr_t>(&HookDrawElements));
-    if (!drawHook.success) {
-        WSH_LOGE("DIAG WorldShaderHook: emu_glDrawElements hook failed: %s", drawHook.errorMessage.c_str());
-        WorldShaderRuntime::SetNativeDrawHookInstalled(false);
-        return;
+    bool texHooked = false;
+    bool drawHooked = false;
+    if (texSet) {
+        const auto texHook = texPatcher.installHook(reinterpret_cast<uintptr_t>(texSet),
+                                                    reinterpret_cast<uintptr_t>(&HookTextureSet));
+        if (texHook.success && texHook.trampolineAddress != 0) {
+            g_origTextureSet = reinterpret_cast<TextureSetFn>(texHook.trampolineAddress);
+            texHooked = true;
+            WSH_LOGI("emu_TextureSet hooked at %p", texSet);
+        } else {
+            WSH_LOGE("DIAG emu_TextureSet hook failed: %s", texHook.errorMessage.c_str());
+        }
     }
-    const auto texHook = texPatcher.installHook(reinterpret_cast<uintptr_t>(texSet),
-                                                reinterpret_cast<uintptr_t>(&HookTextureSet));
-    if (!texHook.success) {
-        WSH_LOGE("DIAG WorldShaderHook: emu_TextureSet hook failed: %s", texHook.errorMessage.c_str());
-        WorldShaderRuntime::SetNativeDrawHookInstalled(false);
-        return;
+    if (drawElements) {
+        const auto drawHook = drawPatcher.installHook(reinterpret_cast<uintptr_t>(drawElements),
+                                                      reinterpret_cast<uintptr_t>(&HookDrawElements));
+        if (drawHook.success && drawHook.trampolineAddress != 0) {
+            g_origDrawElements = reinterpret_cast<DrawElementsFn>(drawHook.trampolineAddress);
+            drawHooked = true;
+            WSH_LOGI("emu_glDrawElements hooked at %p", drawElements);
+        } else {
+            WSH_LOGE("DIAG emu_glDrawElements hook failed: %s", drawHook.errorMessage.c_str());
+        }
     }
-    g_origDrawElements = reinterpret_cast<DrawElementsFn>(drawHook.trampolineAddress);
-    g_origTextureSet = reinterpret_cast<TextureSetFn>(texHook.trampolineAddress);
-    g_hookInstalled = true;
-    WorldShaderRuntime::SetNativeDrawHookInstalled(true);
-    WSH_LOGI("WorldShaderHook installed: emu_glDrawElements=%p emu_TextureSet=%p rwReady=%d",
-             drawElements, texSet, g_rw.Ready() ? 1 : 0);
+    g_hookInstalled = texHooked;
+    WorldShaderRuntime::SetNativeDrawHookInstalled(texHooked);
+    WSH_LOGI("WorldShaderHook result: texHooked=%d drawHooked=%d rwReady=%d",
+             texHooked ? 1 : 0, drawHooked ? 1 : 0, g_rw.Ready() ? 1 : 0);
 #else
-    WSH_LOGI("DIAG WorldShaderHook: host build probes only (draw=%p tex=%p)", drawElements, texSet);
+    WSH_LOGI("DIAG host build probes only (draw=%p tex=%p)", drawElements, texSet);
     WorldShaderRuntime::SetNativeDrawHookInstalled(false);
 #endif
 }

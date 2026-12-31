@@ -21,7 +21,7 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
-#define WSR_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "WorldRPG_WorldShader", __VA_ARGS__)
+#define WSR_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "WorldRPGNeon", "WorldShader: " __VA_ARGS__)
 #else
 #define WSR_LOGE(...) ((void)0)
 #endif
