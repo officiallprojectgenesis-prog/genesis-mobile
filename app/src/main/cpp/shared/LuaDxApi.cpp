@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -973,7 +974,15 @@ int DxGetTexturePixels(lua_State* L) {
                 slice.append("G\n");
                 pos = pending.find(marker, end + 2);
             }
+            const auto ft0 = std::chrono::steady_clock::now();
             WorldRPG::JniBridge::FlushRenderTarget(texture->file, slice);
+            const double fMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ft0).count();
+            if (fMs > 20.0) {
+                static int fLogCount = 0;
+                if (fLogCount++ < 20) {
+                    LUA_LOGI("DIAG FlushRT %.1f ms target=%s sliceBytes=%zu", fMs, texture->file.c_str(), slice.size());
+                }
+            }
         }
     }
     if (surface != 0 || !WorldRPG::JniBridge::LoadPixels(texture->file, argb, fullWidth, fullHeight) ||

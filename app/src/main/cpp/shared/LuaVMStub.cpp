@@ -429,11 +429,29 @@ static bool fireHandlers(const char* name, int nargs, uint32_t base, lua_State* 
         {
             OwnerScope scope(owner, netId, generation);
             Vms::PushRef(T, ref);
+            const bool trackRender = (std::strcmp(name, "onClientRender") == 0);
+            char renderSrc[160] = "?";
+            std::chrono::steady_clock::time_point rT0{};
+            if (trackRender) {
+                lua_pushvalue(T, -1);
+                lua_Debug ar{};
+                if (lua_getinfo(T, ">S", &ar)) std::snprintf(renderSrc, sizeof renderSrc, "%s:%d", ar.short_src, ar.linedefined);
+                rT0 = std::chrono::steady_clock::now();
+            }
             Vms::CopyRange(from, argBase, nargs, T);
             if (lua_pcall(T, nargs, 0, 0) != LUA_OK) {
                 LUA_LOGE("Lua %s: %s", name, lua_tostring(T, -1));
                 NoteScriptError(name, lua_tostring(T, -1));
                 lua_pop(T, 1);
+            }
+            if (trackRender) {
+                const double rMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rT0).count();
+                if (rMs > 50.0) {
+                    static int renderLogCount = 0;
+                    if (renderLogCount++ < 30) {
+                        LUA_LOGI("DIAG render %.1f ms owner=%s src=%s", rMs, owner.c_str(), renderSrc);
+                    }
+                }
             }
         }
         if (other) otherSource.reset();
