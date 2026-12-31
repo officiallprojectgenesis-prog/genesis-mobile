@@ -958,7 +958,23 @@ int DxGetTexturePixels(lua_State* L) {
     unsigned fullWidth = 0, fullHeight = 0;
     if (surface == 0 && texture->renderTarget) {
         const std::string pending = ActiveVmPendingDraw();
-        if (!pending.empty()) WorldRPG::JniBridge::FlushRenderTarget(texture->file, pending);
+        const std::string marker = "G " + std::to_string(texture->id) + " ";
+        size_t pos = pending.find(marker);
+        if (pos != std::string::npos) {
+            std::string slice;
+            while (pos != std::string::npos) {
+                size_t end = pending.find("\nG", pos + marker.size());
+                if (end == std::string::npos) {
+                    slice.append(pending, pos, std::string::npos);
+                    break;
+                }
+                slice.append(pending, pos, end - pos);
+                slice.push_back('\n');
+                slice.append("G\n");
+                pos = pending.find(marker, end + 2);
+            }
+            WorldRPG::JniBridge::FlushRenderTarget(texture->file, slice);
+        }
     }
     if (surface != 0 || !WorldRPG::JniBridge::LoadPixels(texture->file, argb, fullWidth, fullHeight) ||
         x + width > fullWidth || y + height > fullHeight) {

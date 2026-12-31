@@ -99,16 +99,11 @@ public final class MtaDxView extends View {
         }
     }
 
-    // Active instance used to flush pending render-target commands synchronously for dxGetTexturePixels.
-    private static volatile MtaDxView activeInstance;
-    private final Object renderLock = new Object();
-
     // Text size of scale 1: 15 px for the default font, the font height after an "F" line.
     private float textBase = 15f;
 
     public MtaDxView(android.content.Context context) {
         super(context);
-        activeInstance = this;
         setClickable(false);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         // Desktop dxDrawText draws plain text: no shadow (CGraphics::DrawStringQueued). A shadow layer of
@@ -365,68 +360,76 @@ public final class MtaDxView extends View {
                 }
             } catch (NumberFormatException ignored) {}
         }
-        synchronized (renderLock) {
-            // Every frame starts in "blend"; a "B" line at the top carries a mode set in an earlier frame.
-            setBlendMode(0);
-            selectFont("");
-            // The screen, or the bitmap of the render target selected by a "G" line.
-            Canvas screen = canvas;
-            screen.save();
-            int clipDepth = 0;
-            try {
-                screen.translate(0f, keyboardPanY());
-                if (viewportWidth > 0 && viewportHeight > 0 && getWidth() > 0 && canvasHeight() > 0)
-                    screen.scale((float) getWidth() / viewportWidth, (float) canvasHeight() / viewportHeight);
-                for (String line : lines) {
-                    try {
-                        if (line.startsWith("S ")) {
-                            if (pushClip(canvas, line.substring(2))) clipDepth++;
-                        } else if ("E".equals(line)) {
-                            if (clipDepth > 0) {
+        // Every frame starts in "blend"; a "B" line at the top carries a mode set in an earlier frame.
+        setBlendMode(0);
+        selectFont("");
+        // The screen, or the bitmap of the render target selected by a "G" line.
+        Canvas screen = canvas;
+        screen.save();
+        int clipDepth = 0;
+        try {
+            screen.translate(0f, keyboardPanY());
+            if (viewportWidth > 0 && viewportHeight > 0 && getWidth() > 0 && canvasHeight() > 0)
+                screen.scale((float) getWidth() / viewportWidth, (float) canvasHeight() / viewportHeight);
+            for (String line : lines) {
+                try {
+                    if (line.startsWith("S ")) {
+                        if (pushClip(canvas, line.substring(2))) clipDepth++;
+                    } else if ("E".equals(line)) {
+                        if (clipDepth > 0) {
+                            canvas.restore();
+                            clipDepth--;
+                        }
+                    } else {
+                        if (line.startsWith("G")) {
+                            while (clipDepth > 0) {
                                 canvas.restore();
                                 clipDepth--;
                             }
-                        } else {
-                            if (line.startsWith("G")) {
-                                while (clipDepth > 0) {
-                                    canvas.restore();
-                                    clipDepth--;
-                                }
-                            }
-                            canvas = drawLineOfFrame(canvas, screen, line);
                         }
-                    } catch (RuntimeException error) {
-                        // One bad draw command must not take the Activity down.
+                        canvas = drawLineOfFrame(canvas, screen, line);
                     }
+                } catch (RuntimeException error) {
+                    // One bad draw command must not take the Activity down.
                 }
-            } finally {
-                while (clipDepth > 0) {
-                    canvas.restore();
-                    clipDepth--;
-                }
-                screen.restore();
-                setBlendMode(0);
-                selectFont("");
             }
+        } finally {
+            while (clipDepth > 0) {
+                canvas.restore();
+                clipDepth--;
+            }
+            screen.restore();
+            setBlendMode(0);
+            selectFont("");
         }
+    }
+
+    private static final Object FLUSH_LOCK = new Object();
+    private static final Paint FLUSH_FILL = new Paint();
+    private static final TextPaint FLUSH_TEXT = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    static {
+        FLUSH_TEXT.setTypeface(Typeface.DEFAULT_BOLD);
+        FLUSH_TEXT.setLinearText(true);
+        FLUSH_TEXT.setSubpixelText(true);
     }
 
     /**
      * Synchronously executes pending draw commands targeting a single render target ("rt:<id>")
-     * so dxGetTexturePixels(rt) immediately reads freshly drawn pixels (e.g. Georgian plates).
+     * using dedicated off-UI Paint/Canvas state so onDraw is never blocked.
      */
     public static boolean flushRenderTarget(String targetName, String commands) {
-        MtaDxView view = activeInstance;
-        if (view == null || targetName == null || !targetName.startsWith("rt:")
+        if (targetName == null || !targetName.startsWith("rt:")
                 || commands == null || commands.isEmpty()) {
             return false;
         }
         String targetId = targetName.substring(3);
         if (targetId.isEmpty()) return false;
         boolean flushed = false;
-        synchronized (view.renderLock) {
-            view.setBlendMode(0);
-            view.selectFont("");
+        synchronized (FLUSH_LOCK) {
+            FLUSH_FILL.setXfermode(null);
+            FLUSH_TEXT.setXfermode(null);
+            FLUSH_TEXT.setTypeface(Typeface.DEFAULT_BOLD);
+            float baseText = 15f;
             Canvas targetCanvas = null;
             boolean inTarget = false;
             int clipDepth = 0;
@@ -445,31 +448,121 @@ public final class MtaDxView extends View {
                             } else {
                                 String[] p = body.split(" ");
                                 if (p.length >= 5 && p[0].equals(targetId)) {
-                                    targetCanvas = view.selectTarget(view.discard, body);
-                                    inTarget = targetCanvas != null && targetCanvas != view.discard;
-                                    if (inTarget) flushed = true;
+                                    int width = (int) l(p[1]), height = (int) l(p[2]);
+                                    if (width >= 1 && height >= 1 && width <= 4096 && height <= 4096) {
+                                        synchronized (MEMORY) {
+                                            Bitmap bitmap = MEMORY.get(targetName);
+                                            if (bitmap == null || bitmap.isRecycled()
+                                                    || bitmap.getWidth() != width || bitmap.getHeight() != height
+                                                    || !bitmap.isMutable()) {
+                                                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                                                bitmap.eraseColor("1".equals(p[3]) ? Color.TRANSPARENT : Color.BLACK);
+                                                MEMORY.put(targetName, bitmap);
+                                            }
+                                            if ("1".equals(p[4])) {
+                                                bitmap.eraseColor("1".equals(p[3]) ? Color.TRANSPARENT : Color.BLACK);
+                                            }
+                                            targetCanvas = new Canvas(bitmap);
+                                        }
+                                        inTarget = true;
+                                        flushed = true;
+                                    } else {
+                                        inTarget = false;
+                                        targetCanvas = null;
+                                    }
                                 } else {
                                     inTarget = false;
                                     targetCanvas = null;
                                 }
                             }
                         } else if (line.startsWith("F")) {
-                            view.selectFont(line.length() > 2 ? line.substring(2) : "");
+                            String body = line.length() > 2 ? line.substring(2) : "";
+                            String[] p = body.split(" ", 3);
+                            if (p.length < 3 || p[2].isEmpty()) {
+                                FLUSH_TEXT.setTypeface(Typeface.DEFAULT_BOLD);
+                                baseText = 15f;
+                            } else {
+                                FLUSH_TEXT.setTypeface(typefaceFor(p[2], "1".equals(p[1])));
+                                baseText = Math.max(1f, f(p[0]));
+                            }
                         } else if (line.startsWith("B ")) {
-                            view.setBlendMode((int) l(line.substring(2).trim()));
+                            int mode = (int) l(line.substring(2).trim());
+                            PorterDuffXfermode xfer = mode == 3 ? XFER_OVERWRITE : null;
+                            FLUSH_FILL.setXfermode(xfer);
+                            FLUSH_TEXT.setXfermode(xfer);
                         } else if (inTarget && targetCanvas != null) {
                             if (line.startsWith("S ")) {
-                                if (view.pushClip(targetCanvas, line.substring(2))) clipDepth++;
+                                String[] p = line.substring(2).split(" ");
+                                if (p.length >= 4) {
+                                    targetCanvas.save();
+                                    targetCanvas.clipRect(f(p[0]), f(p[1]), f(p[2]), f(p[3]));
+                                    clipDepth++;
+                                }
                             } else if ("E".equals(line)) {
                                 if (clipDepth > 0) {
                                     targetCanvas.restore();
                                     clipDepth--;
                                 }
-                            } else if (!line.startsWith("D ")) {
-                                view.drawLineOfFrame(targetCanvas, targetCanvas, line);
+                            } else if (line.startsWith("R ")) {
+                                String[] p = line.substring(2).split(" ");
+                                if (p.length >= 5) {
+                                    float x = f(p[0]), y = f(p[1]), w = f(p[2]), h = f(p[3]);
+                                    FLUSH_FILL.setColor((int) l(p[4]));
+                                    float left = (float) Math.floor(x - 0.5f);
+                                    float top = (float) Math.floor(y - 0.5f);
+                                    float right = Math.max(left + 1f, Math.round(x + w));
+                                    float bottom = Math.max(top + 1f, Math.round(y + h));
+                                    targetCanvas.drawRect(left, top, right, bottom, FLUSH_FILL);
+                                }
+                            } else if (line.startsWith("X ")) {
+                                String[] p = line.substring(2).split(" ", 18);
+                                if (p.length == 18) {
+                                    float scaleX = f(p[4]), scaleY = f(p[5]);
+                                    if (scaleX > 0f && scaleY > 0f && Float.isFinite(baseText * scaleY)) {
+                                        float x = f(p[0]), y = f(p[1]), right = f(p[2]), bottom = f(p[3]);
+                                        int color = (int) l(p[6]);
+                                        FLUSH_TEXT.setColor(color);
+                                        FLUSH_TEXT.setTextSize(baseText * scaleY);
+                                        String decoded = DxTextLayout.decode(p[17]).replace("\r\n", "\n").replace('\r', '\n');
+                                        CharSequence shown = "1".equals(p[10]) ? MtaChatView.colorize(decoded, color) : decoded;
+                                        int alignX = (int) l(p[7]), alignY = (int) l(p[8]);
+                                        Layout.Alignment alignment = alignX == 1 ? Layout.Alignment.ALIGN_CENTER
+                                                : alignX == 2 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
+                                        float boxW = Math.max(1f, right - x);
+                                        int width = DxTextLayout.width(boxW);
+                                        StaticLayout layout = StaticLayout.Builder.obtain(shown, 0, shown.length(), FLUSH_TEXT, width)
+                                                .setIncludePad(false).setAlignment(alignment).build();
+                                        float offsetY = DxTextLayout.offset(bottom - y, layout.getHeight(), alignY);
+                                        targetCanvas.save();
+                                        targetCanvas.translate(x, y + offsetY);
+                                        layout.draw(targetCanvas);
+                                        targetCanvas.restore();
+                                    }
+                                }
+                            } else if (line.startsWith("T ")) {
+                                String[] p = line.substring(2).split(" ", 8);
+                                if (p.length >= 8) {
+                                    float x = (float) Math.floor(f(p[0])), y = (float) Math.floor(f(p[1]));
+                                    float right = (float) Math.floor(f(p[2])), bottom = (float) Math.floor(f(p[3]));
+                                    float scale = f(p[4]);
+                                    if (right > x && bottom > y && scale > 0f && Float.isFinite(baseText * scale)) {
+                                        int color = (int) l(p[5]);
+                                        FLUSH_TEXT.setColor(color);
+                                        FLUSH_TEXT.setTextSize(baseText * scale);
+                                        CharSequence shown = "1".equals(p[6]) ? MtaChatView.colorize(p[7], color) : p[7];
+                                        int width = DxTextLayout.width(right - x);
+                                        StaticLayout layout = StaticLayout.Builder.obtain(shown, 0, shown.length(), FLUSH_TEXT, width)
+                                                .setIncludePad(false).setMaxLines(3).build();
+                                        targetCanvas.save();
+                                        targetCanvas.clipRect(x, y, right, bottom);
+                                        targetCanvas.translate(x, y + Math.max(0, (bottom - y - layout.getHeight()) / 2f));
+                                        layout.draw(targetCanvas);
+                                        targetCanvas.restore();
+                                    }
+                                }
                             }
                         }
-                    } catch (RuntimeException ignored) {
+                    } catch (RuntimeException | OutOfMemoryError ignored) {
                     }
                 }
             } finally {
@@ -477,8 +570,8 @@ public final class MtaDxView extends View {
                     targetCanvas.restore();
                     clipDepth--;
                 }
-                view.setBlendMode(0);
-                view.selectFont("");
+                FLUSH_FILL.setXfermode(null);
+                FLUSH_TEXT.setXfermode(null);
             }
         }
         return flushed;

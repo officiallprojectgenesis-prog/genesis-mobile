@@ -281,6 +281,12 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
     DxShader::Image placeholder;
     if (!hasImage) {
         if (!snap.effect) return nullptr;
+        std::string lower = texName;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool isPlate = lower.find("plate") != std::string::npos ||
+                             lower.find("nomer") != std::string::npos ||
+                             lower.find("license") != std::string::npos;
+        if (!isPlate) return nullptr;
         placeholder.width = 1;
         placeholder.height = 1;
         placeholder.pixels = {0xFFFFFFFFu};
