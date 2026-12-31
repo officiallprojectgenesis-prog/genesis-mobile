@@ -627,7 +627,7 @@ static std::unordered_map<uint32_t, RemoteBody> g_remoteBodies;
 // The phone stays at 48 for each. CopyActors quotas use the same numbers, so a full car
 // list cannot take the slots the ped bodies are drawn from.
 static constexpr int kMaxRemotePedBodies = 48;
-static constexpr int kMaxRemoteVehicleRecords = 48;
+static constexpr int kMaxRemoteVehicleRecords = 64;
 // Local player vehicle state and the queue for VEHICLE_INOUT. Both guarded by g_remoteMutex.
 static constexpr uint32_t kNoVehicle = 0xFFFFFFFFu;
 static uint32_t g_localVehicleId = kNoVehicle;
@@ -2913,10 +2913,10 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
         if (!vtable) continue;
         void* draw = vtable[5];
         if (customUi) {
-            // Hide every native GTA button widget (on-foot and in-vehicle) while Project Genesis's
-            // custom multi-touch overlay is active. Leave camera/radar regions untouched.
+            // Hide every native GTA button widget (on-foot and in-vehicle) and the old touch joystick (167)
+            // while Project Genesis's custom multi-touch overlay is active. Leave camera/radar regions untouched.
             if (draw == enterCarDraw || draw == btnDraw || draw == animBtnDraw || draw == hydraBtnDraw ||
-                i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 31 || i == 172) {
+                i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 31 || i == 167 || i == 172) {
                 widget[0x59] = 0;
                 widget[0x58] = 0;
             }

@@ -461,17 +461,56 @@ int CopyActors(ActorSpawn* out, int capacity, int pedLimit, int vehicleLimit) {
         }
         return count;
     }
-    // Peds first. A short buffer then still holds peds when the vehicle quota would have filled it.
+    // Peds first. Prefer actors in the local dimension and closest to the local player so a
+    // newly spawned vehicle near the player is never dropped when the server has more than
+    // vehicleLimit total vehicles (desktop streams by distance, CClientStreamer).
+    float lx = 0.f, ly = 0.f, lz = 0.f;
+    bool hasLocalPos = false;
+    const uint16_t localDim = g_localDimension.load(std::memory_order_relaxed);
+    if (auto lit = g_visuals.find(g_local); lit != g_visuals.end()) {
+        lx = lit->second.x;
+        ly = lit->second.y;
+        lz = lit->second.z;
+        hasLocalPos = true;
+    }
+    struct Candidate {
+        uint32_t id;
+        const Visual* visual;
+        uint8_t dimPenalty;
+        float distSq;
+    };
+    std::vector<Candidate> candidates;
     for (int pass = 0; pass < 2; ++pass) {
         const int kind = pass == 0 ? 14 : 2;
         const int limit = pass == 0 ? pedLimit : vehicleLimit;
-        int used = 0;
-        if (limit <= 0) continue;
+        if (limit <= 0 || count >= capacity) continue;
+        candidates.clear();
         for (const auto& [id, visual] : g_visuals) {
-            if (count >= capacity || used >= limit) break;
             if (visual.kind != kind) continue;
-            ++used;
-            write(id, visual);
+            const uint8_t dimPenalty = (visual.dimension == localDim) ? 0 : 1;
+            float d2 = 0.f;
+            if (hasLocalPos) {
+                const float dx = visual.x - lx;
+                const float dy = visual.y - ly;
+                const float dz = visual.z - lz;
+                d2 = dx * dx + dy * dy + dz * dz;
+            }
+            candidates.push_back(Candidate{id, &visual, dimPenalty, d2});
+        }
+        if (candidates.size() > static_cast<size_t>(limit)) {
+            std::partial_sort(
+                candidates.begin(),
+                candidates.begin() + limit,
+                candidates.end(),
+                [hasLocalPos](const Candidate& a, const Candidate& b) {
+                    if (a.dimPenalty != b.dimPenalty) return a.dimPenalty < b.dimPenalty;
+                    if (hasLocalPos && a.distSq != b.distSq) return a.distSq < b.distSq;
+                    return a.id > b.id; // Prefer newest elements when positions tie
+                });
+        }
+        const size_t take = std::min(candidates.size(), static_cast<size_t>(limit));
+        for (size_t i = 0; i < take && count < capacity; ++i) {
+            write(candidates[i].id, *candidates[i].visual);
         }
     }
     return count;
