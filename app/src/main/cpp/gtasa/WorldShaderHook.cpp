@@ -104,6 +104,10 @@ std::vector<void*> g_retiredRwRasters;
 
 // Only accessed on the game thread inside TickWorldShaderReplacements().
 std::unordered_map<void*, PatchedTexState> g_patchedTextures;
+// Populated from EngineModelLoader's verified RwTextureRead hook (catches mobile .texdb textures).
+std::mutex g_seenMutex;
+std::unordered_map<void*, std::string> g_seenTextures;
+std::atomic<int> g_loggedReadCount{0};
 uint64_t g_lastMatchRevision = 0;
 std::chrono::steady_clock::time_point g_lastScanTime{};
 std::atomic<int> g_loggedPatchedCount{0};
@@ -435,6 +439,31 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
 
 }  // namespace
 
+void OnWorldTextureRead(void* rwTexture, const char* name) {
+    if (!rwTexture || !name || !name[0]) return;
+    std::string texName(name);
+    {
+        std::lock_guard<std::mutex> lock(g_seenMutex);
+        if (g_seenTextures.size() < 16384) {
+            g_seenTextures[rwTexture] = texName;
+        }
+    }
+    const int logged = g_loggedReadCount.fetch_add(1, std::memory_order_relaxed);
+    if (logged < 8) {
+        WSH_LOGI("RwTextureRead seen '%s' (%p)", texName.c_str(), rwTexture);
+    }
+    WorldShaderRuntime::RecordVisibleTexture(texName);
+    if (g_txdScannerReady.load(std::memory_order_relaxed) && WorldShaders::Active()) {
+        static thread_local bool inReadPatch = false;
+        if (!inReadPatch) {
+            inReadPatch = true;
+            ScanContext ctx;
+            ScanTextureCallback(rwTexture, &ctx);
+            inReadPatch = false;
+        }
+    }
+}
+
 void TickWorldShaderReplacements() {
     if (!g_txdScannerReady.load(std::memory_order_relaxed)) return;
     if (!WorldShaders::Active() && g_patchedTextures.empty()) return;
@@ -450,32 +479,59 @@ void TickWorldShaderReplacements() {
     g_lastMatchRevision = rev;
     g_lastScanTime = now;
 
-    if (!g_rw.txdPoolSlot || !*g_rw.txdPoolSlot || !g_rw.forEachTexture) return;
-    auto* pool = static_cast<uint8_t*>(*g_rw.txdPoolSlot);
-    auto* objects = *reinterpret_cast<uint8_t**>(pool + 0x00);
-    auto* byteMap = *reinterpret_cast<uint8_t**>(pool + 0x08);
-    const int32_t poolSize = *reinterpret_cast<int32_t*>(pool + 0x10);
-    if (!objects || !byteMap || poolSize <= 0 || poolSize > 65536) return;
-
     if (!g_loggedScannerActive) {
         g_loggedScannerActive = true;
-        WSH_LOGI("TXD scanner active (poolSize=%d)", poolSize);
+        WSH_LOGI("TXD+RwTextureRead scanner active");
     }
 
     ScanContext ctx;
-    for (int32_t i = 0; i < poolSize; ++i) {
-        if ((byteMap[i] & 0x80u) != 0) continue;
-        void* dict = *reinterpret_cast<void**>(objects + static_cast<size_t>(i) * kTxdDefStride);
-        if (!dict) continue;
-        g_rw.forEachTexture(dict, &ScanTextureCallback, &ctx);
+
+    // 1. Sweep all RwTexture* objects captured by EngineModelLoader's RwTextureRead hook
+    //    (covers GTA SA Mobile .texdb / TextureDatabaseRuntime textures).
+    std::vector<std::pair<void*, std::string>> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(g_seenMutex);
+        snapshot.reserve(g_seenTextures.size());
+        for (const auto& entry : g_seenTextures) {
+            snapshot.emplace_back(entry.first, entry.second);
+        }
+    }
+    for (const auto& [tex, expectedName] : snapshot) {
+        if (!tex) continue;
+        // Validate the RwTexture slot wasn't freed/reused for a different texture name.
+        if (TextureName(tex) != expectedName) {
+            std::lock_guard<std::mutex> lock(g_seenMutex);
+            g_seenTextures.erase(tex);
+            continue;
+        }
+        ScanTextureCallback(tex, &ctx);
+    }
+
+    // 2. Also sweep CTxdStore for any textures stored in classic TXD dictionaries.
+    if (g_rw.txdPoolSlot && *g_rw.txdPoolSlot && g_rw.forEachTexture) {
+        auto* pool = static_cast<uint8_t*>(*g_rw.txdPoolSlot);
+        auto* objects = *reinterpret_cast<uint8_t**>(pool + 0x00);
+        auto* byteMap = *reinterpret_cast<uint8_t**>(pool + 0x08);
+        const int32_t poolSize = *reinterpret_cast<int32_t*>(pool + 0x10);
+        if (objects && byteMap && poolSize > 0 && poolSize <= 65536) {
+            for (int32_t i = 0; i < poolSize; ++i) {
+                if ((byteMap[i] & 0x80u) != 0) continue;
+                void* dict = *reinterpret_cast<void**>(objects + static_cast<size_t>(i) * kTxdDefStride);
+                if (!dict) continue;
+                g_rw.forEachTexture(dict, &ScanTextureCallback, &ctx);
+            }
+        }
     }
 
     static bool loggedFirstScan = false;
-    if (ctx.newlyPatched > 0 || ctx.restored > 0 || !loggedFirstScan) {
+    static size_t lastSeenLogged = 0;
+    if (ctx.newlyPatched > 0 || ctx.restored > 0 || !loggedFirstScan ||
+        (ctx.totalSeen >= lastSeenLogged + 100)) {
         loggedFirstScan = true;
-        WSH_LOGI("TXD scan: patched=%zu restored=%zu totalPatched=%zu totalSeen=%zu active=%d",
+        lastSeenLogged = ctx.totalSeen;
+        WSH_LOGI("Scan: patched=%zu restored=%zu totalPatched=%zu totalSeen=%zu captured=%zu active=%d",
                  ctx.newlyPatched, ctx.restored, g_patchedTextures.size(), ctx.totalSeen,
-                 WorldShaders::Active() ? 1 : 0);
+                 snapshot.size(), WorldShaders::Active() ? 1 : 0);
     }
 }
 

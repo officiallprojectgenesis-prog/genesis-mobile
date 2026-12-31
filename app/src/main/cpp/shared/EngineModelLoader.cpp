@@ -1,4 +1,5 @@
 #include "EngineModelLoader.h"
+#include "../gtasa/WorldShaderHook.h"
 
 #include <algorithm>
 #include <fstream>
@@ -359,11 +360,14 @@ RwTexture* ReadModelTexture(const char* name, const char* mask) {
             if (auto* texture = rw.findTexture(it->dictionary, name)) {
                 // RwTextureRead (0x274310) increments refCount for a dictionary hit.
                 ++Field<int>(texture, 0x64);
+                WorldRPG::Gta::OnWorldTextureRead(texture, name);
                 return texture;
             }
         }
     }
-    return rw.readTexture(name, mask);
+    RwTexture* result = rw.readTexture(name, mask);
+    if (result && name) WorldRPG::Gta::OnWorldTextureRead(result, name);
+    return result;
 }
 
 RpClump* ReadReplacementClump(RwStream* stream) {

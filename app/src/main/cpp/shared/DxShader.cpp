@@ -120,7 +120,29 @@ std::shared_ptr<Program> Create(const std::string& original,const std::map<std::
     }
     const std::string sizeParameter=effect.firstTexture;
     std::string source=effect.hlsl;
-    if (source.find("gWorldViewProjection")==std::string::npos) source="float4x4 gWorldViewProjection;\n"+source;
+    auto ensureGlobal = [&](const char* typeDecl, const char* ident) {
+        const std::regex refRe(std::string("\\b") + ident + "\\b");
+        if (!std::regex_search(source, refRe)) return;
+        const std::regex declRe(std::string("\\b(float|float2|float3|float4|float4x4|int|bool)\\s+") + ident + "\\b");
+        if (!std::regex_search(source, declRe)) {
+            source = std::string(typeDecl) + " " + ident + ";\n" + source;
+        }
+    };
+    ensureGlobal("float4x4", "gWorldViewProjection");
+    ensureGlobal("float4x4", "gWorldView");
+    ensureGlobal("float4x4", "gViewProjection");
+    ensureGlobal("float4x4", "gWorld");
+    ensureGlobal("float4x4", "gView");
+    ensureGlobal("float4x4", "gProjection");
+    ensureGlobal("float4x4", "gViewInverse");
+    ensureGlobal("float4x4", "gWorldInverseTranspose");
+    ensureGlobal("float3", "gCameraPosition");
+    ensureGlobal("float3", "gCameraDirection");
+    ensureGlobal("float", "gTime");
+    ensureGlobal("bool", "gFogEnable");
+    ensureGlobal("float", "gFogStart");
+    ensureGlobal("float", "gFogEnd");
+    ensureGlobal("float4", "gFogColor");
     const char* defaultVertex=R"(
 struct MobileVertex { float3 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
 struct MobileOutput { float4 Position:POSITION; float2 TexCoord:TEXCOORD0; float4 Color:COLOR0; };
