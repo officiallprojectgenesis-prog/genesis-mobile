@@ -185,7 +185,9 @@ public final class EngineDiagnostics {
                     AtomicFile marker = file(activity, "engine-session.json");
                     JSONObject old = new JSONObject(read(marker));
                     String state = old.optString("state");
-                    if ("closed".equals(state) || "reported".equals(state)) return;
+                    boolean debug = old.optBoolean("debug") && isEnabled(activity);
+                    boolean cleanDebugExit = "closed".equals(state) && debug;
+                    if ("reported".equals(state) || ("closed".equals(state) && !cleanDebugExit)) return;
                     // Updating the APK can leave a running marker from the retired engine process.
                     long started = old.optLong("started");
                     if (started < activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).lastUpdateTime)
@@ -203,16 +205,17 @@ public final class EngineDiagnostics {
                             catch (android.system.ErrnoException ignored) { }
                         }
                     }
-                    String message = old.optString("error", activity.getString(R.string.engine_stopped_unexpectedly));
-                    boolean debug = old.optBoolean("debug") && isEnabled(activity);
-                    String report = debug ? buildReport(activity, manager, old, message) : message;
+                    String message = cleanDebugExit
+                            ? "Engine debug log (clean exit)"
+                            : old.optString("error", activity.getString(R.string.engine_stopped_unexpectedly));
+                    String report = debug ? buildReport(activity, manager, old, message, !cleanDebugExit) : message;
                     activity.runOnUiThread(() -> {
                         if (!activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()) {
                             try {
                                 JSONObject latest = new JSONObject(read(marker));
                                 if (latest.optLong("started") != old.optLong("started")
                                         || "reported".equals(latest.optString("state"))
-                                        || "closed".equals(latest.optString("state"))) return;
+                                        || ("closed".equals(latest.optString("state")) && !cleanDebugExit)) return;
                                 old.put("state", "reported");
                                 write(marker, old.toString());
                             } catch (Exception error) { Log.w(TAG, "Cannot acknowledge engine failure", error); }
@@ -226,14 +229,14 @@ public final class EngineDiagnostics {
         }, 800);
     }
 
-    private static String buildReport(Context context, ActivityManager manager, JSONObject old, String message) {
+    private static String buildReport(Context context, ActivityManager manager, JSONObject old, String message, boolean includeExitTrace) {
         String unknown = context.getString(R.string.engine_value_not_detected);
         StringBuilder text = new StringBuilder(message).append("\n\n")
                 .append(context.getString(R.string.engine_report_device, Build.MANUFACTURER, Build.MODEL,
                         Build.VERSION.RELEASE, old.optString("gpu", unknown), old.optString("format", unknown)))
                 .append('\n');
         // Native signals cannot be caught by a Java handler. Android keeps their exit traces.
-        if (Build.VERSION.SDK_INT >= 30 && manager != null) {
+        if (includeExitTrace && Build.VERSION.SDK_INT >= 30 && manager != null) {
             try {
                 for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(context.getPackageName(), old.optInt("pid"), 8)) {
                     if (!(context.getPackageName() + ":engine").equals(info.getProcessName())
