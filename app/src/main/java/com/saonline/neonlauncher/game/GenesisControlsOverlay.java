@@ -178,6 +178,10 @@ public final class GenesisControlsOverlay extends View {
         invalidate();
     }
 
+    public void updateState(boolean visible, boolean inVeh, boolean nearVeh) {
+        updateState(visible, inVeh, nearVeh, false);
+    }
+
     public void updateState(boolean visible, boolean inVeh, boolean nearVeh, boolean canAim) {
         boolean visChanged = (activeVisible != visible);
         boolean modeChanged = (inVehicle != inVeh);

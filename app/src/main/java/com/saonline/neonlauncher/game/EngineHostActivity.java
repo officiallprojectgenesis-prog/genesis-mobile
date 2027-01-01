@@ -545,7 +545,7 @@ public final class EngineHostActivity extends GTASA {
         voiceButtonHeld = false;
         setVoiceTransmitActive(false);
         resetVirtualSteering();
-        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false);
+        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false, false);
         super.onPause();
     }
 
@@ -1129,7 +1129,7 @@ public final class EngineHostActivity extends GTASA {
             voiceButtonView.setVisibility(!hidden && voiceEnabled ? View.VISIBLE : View.GONE);
         }
         if (hidden && controlsOverlay != null) {
-            controlsOverlay.updateState(false, false, false);
+            controlsOverlay.updateState(false, false, false, false);
         }
         closeKeyList();
     }
