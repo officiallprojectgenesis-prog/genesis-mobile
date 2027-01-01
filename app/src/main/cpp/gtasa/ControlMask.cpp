@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -82,6 +83,9 @@ std::atomic<int> g_virtualBrake{0};
 std::atomic<bool> g_virtualHandBrake{false};
 std::atomic<bool> g_virtualHorn{false};
 std::atomic<bool> g_virtualExitVehicle{false};
+std::atomic<bool> g_virtualExitJustDown{false};
+std::atomic<bool> g_virtualEnterJustDown{false};
+std::atomic<int64_t> g_virtualEnterHoldUntilMs{0};
 std::atomic<int> g_virtualWalkX{0};
 std::atomic<int> g_virtualWalkY{0};
 std::atomic<bool> g_virtualSprint{false};
@@ -90,6 +94,11 @@ std::atomic<bool> g_virtualAttack{false};
 std::atomic<bool> g_virtualDuck{false};
 std::atomic<bool> g_virtualAim{false};
 std::atomic<bool> g_steeringArrowsEnabled{true};
+
+int64_t SteadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 template <size_t I>
 int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
@@ -128,14 +137,24 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
         const bool inVeh = (veh != 0 && veh != 0xFFFFFFFFu);
         if constexpr (kRows[I].getter == Getter::SteeringLeftRight) {
             raw = g_virtualSteering.load(std::memory_order_relaxed);
+        } else if constexpr (kRows[I].getter == Getter::ExitVehicle) {
+            if (inVeh) {
+                raw = g_virtualExitVehicle.load(std::memory_order_relaxed) ? 1 : 0;
+            } else if (SteadyNowMs() <= g_virtualEnterHoldUntilMs.load(std::memory_order_relaxed)) {
+                raw = 1;
+            }
+        } else if constexpr (kRows[I].getter == Getter::ExitVehicleJustDown) {
+            if (inVeh) {
+                raw = g_virtualExitJustDown.exchange(false, std::memory_order_relaxed) ? 1 : 0;
+            } else if (!raw && ConsumeVirtualEnterVehiclePulse()) {
+                raw = 1;
+            }
         } else if constexpr (kRows[I].getter == Getter::Accelerate ||
                              kRows[I].getter == Getter::AccelerateJustDown ||
                              kRows[I].getter == Getter::Brake ||
                              kRows[I].getter == Getter::HandBrake ||
                              kRows[I].getter == Getter::Horn ||
-                             kRows[I].getter == Getter::HornJustDown ||
-                             kRows[I].getter == Getter::ExitVehicle ||
-                             kRows[I].getter == Getter::ExitVehicleJustDown) {
+                             kRows[I].getter == Getter::HornJustDown) {
             if (inVeh) {
                 if constexpr (kRows[I].getter == Getter::Accelerate) {
                     raw = g_virtualAccelerate.load(std::memory_order_relaxed);
@@ -148,9 +167,6 @@ int32_t Gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, ui
                 } else if constexpr (kRows[I].getter == Getter::Horn ||
                                      kRows[I].getter == Getter::HornJustDown) {
                     raw = g_virtualHorn.load(std::memory_order_relaxed) ? 1 : 0;
-                } else if constexpr (kRows[I].getter == Getter::ExitVehicle ||
-                                     kRows[I].getter == Getter::ExitVehicleJustDown) {
-                    raw = g_virtualExitVehicle.load(std::memory_order_relaxed) ? 1 : 0;
                 }
             }
         } else if constexpr (kRows[I].getter == Getter::PedWalkLeftRight ||
@@ -252,8 +268,26 @@ bool VirtualHandBrake() { return g_virtualHandBrake.load(std::memory_order_relax
 void SetVirtualHorn(bool pressed) { g_virtualHorn.store(pressed, std::memory_order_relaxed); }
 bool VirtualHorn() { return g_virtualHorn.load(std::memory_order_relaxed); }
 
-void SetVirtualExitVehicle(bool pressed) { g_virtualExitVehicle.store(pressed, std::memory_order_relaxed); }
+void SetVirtualExitVehicle(bool pressed) {
+    const bool prev = g_virtualExitVehicle.exchange(pressed, std::memory_order_relaxed);
+    if (pressed && !prev) {
+        g_virtualExitJustDown.store(true, std::memory_order_relaxed);
+    } else if (!pressed) {
+        g_virtualExitJustDown.store(false, std::memory_order_relaxed);
+    }
+}
 bool VirtualExitVehicle() { return g_virtualExitVehicle.load(std::memory_order_relaxed); }
+
+void TriggerVirtualEnterVehicle() {
+    g_virtualEnterHoldUntilMs.store(SteadyNowMs() + 90, std::memory_order_relaxed);
+    g_virtualEnterJustDown.store(true, std::memory_order_relaxed);
+    RequestLocalEnterNearestVehicle();
+}
+
+bool ConsumeVirtualEnterVehiclePulse() {
+    if (!g_virtualEnterJustDown.exchange(false, std::memory_order_relaxed)) return false;
+    return SteadyNowMs() <= g_virtualEnterHoldUntilMs.load(std::memory_order_relaxed) + 350;
+}
 
 void SetVirtualWalk(int x, int y) {
     if (x < -128) x = -128;
@@ -298,6 +332,8 @@ void SetVirtualHorn(bool) {}
 bool VirtualHorn() { return false; }
 void SetVirtualExitVehicle(bool) {}
 bool VirtualExitVehicle() { return false; }
+void TriggerVirtualEnterVehicle() {}
+bool ConsumeVirtualEnterVehiclePulse() { return false; }
 void SetVirtualWalk(int, int) {}
 int VirtualWalkX() { return 0; }
 int VirtualWalkY() { return 0; }

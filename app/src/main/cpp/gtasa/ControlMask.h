@@ -23,6 +23,8 @@ void SetVirtualHorn(bool pressed);
 bool VirtualHorn();
 void SetVirtualExitVehicle(bool pressed);
 bool VirtualExitVehicle();
+void TriggerVirtualEnterVehicle();
+bool ConsumeVirtualEnterVehiclePulse();
 void SetVirtualWalk(int x, int y);
 int VirtualWalkX();
 int VirtualWalkY();

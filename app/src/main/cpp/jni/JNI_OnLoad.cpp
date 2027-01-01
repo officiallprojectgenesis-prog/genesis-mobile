@@ -1646,6 +1646,11 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualExitVehic
 }
 
 JNIEXPORT void JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeTriggerVirtualEnterVehicle(JNIEnv*, jobject) {
+    WorldRPG::Game::TriggerVirtualEnterVehicle();
+}
+
+JNIEXPORT void JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualWalk(JNIEnv*, jobject, jint x, jint y) {
     WorldRPG::Game::SetVirtualWalk(x, y);
 }
@@ -1660,6 +1665,13 @@ Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeSetVirtualOnFootAct
 JNIEXPORT jboolean JNICALL
 Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeLocalNearVehicle(JNIEnv*, jobject) {
     return WorldRPG::Game::LocalNearVehicle() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_saonline_neonlauncher_game_EngineHostActivity_nativeLocalHasAimWeapon(JNIEnv*, jobject) {
+    const auto w = WorldRPG::Game::CopyLocalWeapon();
+    const bool aimable = w.valid && ((w.type >= 22 && w.type <= 38) || (w.type >= 41 && w.type <= 43));
+    return aimable ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

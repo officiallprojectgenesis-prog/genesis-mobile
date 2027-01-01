@@ -621,6 +621,9 @@ static std::vector<HostedPed> g_hostedSnap;
 static std::vector<HostedCar> g_hostedCarSnap;
 // Immutable IDs from the last completed game-thread streaming pass.
 static std::vector<std::pair<uint32_t, uint64_t>> g_streamedActors;
+// Includes spawnedModel in the stream token so PumpActorStreamEvents re-fires streamOut/streamIn
+// when a streamed vehicle's model is rebuilt (e.g. stock parent 411 -> custom newmodels 665).
+static std::vector<std::pair<uint32_t, uint64_t>> g_streamedActorTokens;
 static std::unordered_map<uint32_t, RemoteBody> g_remoteBodies;
 // Phone body caps, kept apart the way desktop keeps the two streamers apart
 // (CClientManager.cpp 27-28, Common.h 16-17). Desktop stops at 110 peds and 64 vehicles.
@@ -2872,6 +2875,12 @@ static void DiagTouchWidgets(void* vehicle) {
 }
 
 static std::atomic<bool> g_nearVehicle{false};
+static std::atomic<int64_t> g_directEnterRequestMs{0};
+
+static int64_t EngineSteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 static void SuppressNativeTouchWidgets() {
     if (!WorldRPG::Game::SteeringArrowsEnabled()) return;
@@ -2921,8 +2930,8 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
         const float px = g_poseX.load();
         const float py = g_poseY.load();
         const float pz = g_poseZ.load();
-        constexpr float kMaxHorizDistSq = 8.5f * 8.5f;
-        constexpr float kMaxZDiff = 4.0f;
+        constexpr float kMaxHorizDistSq = 7.2f * 7.2f;
+        constexpr float kMaxZDiff = 3.8f;
         for (const auto& [id, car] : g_remoteCars) {
             (void)id;
             if (!car.body || !car.shown) continue;
@@ -3028,10 +3037,70 @@ static void InstallVehicleEntryGuard(void* library) {
 // returns the CVehicle the local ped is in; it is mapped to a server ElementID through g_remoteCars. A change
 // of mapped vehicle queues a leave for the old one and an enter for the new one. The network thread turns
 // those events into REQUEST_IN / REQUEST_OUT (NeonJoinProtocol.cpp, SendVehicleInOut).
+static void TryDirectLocalEnterCar(TaskFns& api, void* currentVehicle) {
+    const int64_t dueMs = g_directEnterRequestMs.load(std::memory_order_relaxed);
+    if (dueMs == 0) return;
+    if (currentVehicle != nullptr) {
+        g_directEnterRequestMs.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const int64_t nowMs = EngineSteadyMs();
+    if (nowMs < dueMs) return;
+    g_directEnterRequestMs.store(0, std::memory_order_relaxed);
+    if (nowMs > dueMs + 350) return;
+
+    void* localPed = g_findPlayer ? g_findPlayer(0) : nullptr;
+    void* intel = PedIntel(localPed);
+    if (!localPed || !intel || !api.taskNew || !api.addPrimary) return;
+    if (api.findTaskByType &&
+        (api.findTaskByType(intel, 700) || api.findTaskByType(intel, 701) ||
+         api.findTaskByType(intel, 712) || api.findTaskByType(intel, 713))) {
+        return;
+    }
+
+    static void* const lib = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
+    using EnterDriverCtor = void (*)(void*, void*);
+    static const auto enterDriverCtor = lib ? reinterpret_cast<EnterDriverCtor>(
+        dlsym(lib, "_ZN28CTaskComplexEnterCarAsDriverC1EP8CVehicle")
+            ? dlsym(lib, "_ZN28CTaskComplexEnterCarAsDriverC1EP8CVehicle")
+            : dlsym(lib, "_ZN28CTaskComplexEnterCarAsDriverC2EP8CVehicle")) : nullptr;
+    if (!enterDriverCtor) return;
+
+    void* bestBody = nullptr;
+    uint32_t bestId = kNoVehicle;
+    float bestDistSq = 7.4f * 7.4f;
+    const float px = g_poseX.load();
+    const float py = g_poseY.load();
+    const float pz = g_poseZ.load();
+    {
+        std::lock_guard<std::mutex> lock(g_remoteMutex);
+        for (const auto& [id, car] : g_remoteCars) {
+            if (!car.body || !car.shown) continue;
+            const float dx = car.shownX - px;
+            const float dy = car.shownY - py;
+            const float dz = std::fabs(car.shownZ - pz);
+            const float dSq = dx * dx + dy * dy;
+            if (dz <= 3.8f && dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestBody = car.body;
+                bestId = id;
+            }
+        }
+    }
+    if (!bestBody) return;
+    void* task = api.taskNew(0x90);
+    if (!task) return;
+    std::memset(task, 0, 0x90);
+    enterDriverCtor(task, bestBody);
+    api.addPrimary(intel, task, false);
+    ENGINE_LOGI("VehInOut: started CTaskComplexEnterCarAsDriver for vehicle %u", bestId);
+}
+
 static void WatchLocalVehicle() {
     TaskFns& api = Tasks();
     if (!api.findPlayerVehicle) return;
     void* vehicle = api.findPlayerVehicle(-1, false);
+    TryDirectLocalEnterCar(api, vehicle);
     RefreshNitroButton(vehicle, api);
     std::lock_guard<std::mutex> lock(g_remoteMutex);
     uint32_t current = kNoVehicle;
@@ -4715,6 +4784,7 @@ static void ApplyRemotePeds() {
         g_remotePeds.clear();
         g_forget.clear();
         g_streamedActors.clear();
+        g_streamedActorTokens.clear();
         // The local ped leaves its car before any car body is destroyed (DropCarLocked).
         for (auto& entry : g_remoteCars) DropCarLocked(entry.first, entry.second);
         g_remoteCars.clear();
@@ -5758,11 +5828,14 @@ static void ApplyRemotePeds() {
     // Hosted vehicles for packet 56 (SendUnoccupiedVehicleSync). Sampled here on the game thread,
     // then swapped in as one snapshot, the same way g_hostedSnap is built above.
     std::vector<std::pair<uint32_t, uint64_t>> streamed;
+    std::vector<std::pair<uint32_t, uint64_t>> streamedTokens;
     streamed.reserve(g_remoteBodies.size() + cars.size());
+    streamedTokens.reserve(g_remoteBodies.size() + cars.size());
     for (auto& [id, remote] : g_remoteBodies) {
         if (!remote.ped || IsPlaceableVtable(remote.ped)) continue;
         if (!remote.spatialGeneration) remote.spatialGeneration = ServerWorld::ElementGeneration(id);
         streamed.emplace_back(id, remote.spatialGeneration);
+        streamedTokens.emplace_back(id, remote.spatialGeneration << 20);
     }
     std::vector<HostedCar> hostedCars;
     for (const auto& car : cars) {
@@ -5771,6 +5844,8 @@ static void ApplyRemotePeds() {
         if (!body || IsPlaceableVtable(body)) continue;
         if (!car.record->spatialGeneration) car.record->spatialGeneration = ServerWorld::ElementGeneration(car.id);
         streamed.emplace_back(car.id, car.record->spatialGeneration);
+        const uint64_t modelBits = static_cast<uint64_t>(static_cast<uint32_t>(car.record->spawnedModel) & 0xFFFFFu);
+        streamedTokens.emplace_back(car.id, (car.record->spatialGeneration << 20) ^ modelBits);
         if (!SampleHostedCar(body, sample)) continue;
         sample.id = car.id;
         std::lock_guard lock(g_remoteMutex);
@@ -5784,7 +5859,10 @@ static void ApplyRemotePeds() {
     {
         std::lock_guard<std::mutex> lock(g_remoteMutex);
         g_hostedCarSnap.swap(hostedCars);
-        if (!g_remoteResetPending.load()) g_streamedActors.swap(streamed);
+        if (!g_remoteResetPending.load()) {
+            g_streamedActors.swap(streamed);
+            g_streamedActorTokens.swap(streamedTokens);
+        }
     }
     // After the car loop, so the car bodies that a seat needs exist for this tick.
     ApplyRemoteSeats();
@@ -6562,7 +6640,7 @@ bool IsNativeActorStreamed(uint32_t id) {
 
 void CopyStreamedActors(std::vector<std::pair<uint32_t, uint64_t>>& out) {
     std::lock_guard lock(g_remoteMutex);
-    out = g_streamedActors;
+    out = g_streamedActorTokens;
 }
 
 bool StartPedKillOnFoot(uint32_t id, uint32_t targetId) {
@@ -9216,6 +9294,9 @@ uint32_t LocalVehicleId() {
 bool LocalNearVehicle() {
     return g_nearVehicle.load(std::memory_order_relaxed);
 }
+void RequestLocalEnterNearestVehicle() {
+    g_directEnterRequestMs.store(EngineSteadyMs() + 65, std::memory_order_relaxed);
+}
 bool CopyLocalCar(LocalCarState& out) {
     std::lock_guard<std::mutex> lock(g_remoteMutex);
     if (!g_localCarValid) return false;
@@ -9379,6 +9460,7 @@ int CopyHostedCars(HostedCar*, int) { return 0; }
 bool ConsumeLocalVehicleEvent(LocalVehicleEvent&) { return false; }
 uint32_t LocalVehicleId() { return 0xFFFFFFFFu; }
 bool LocalNearVehicle() { return false; }
+void RequestLocalEnterNearestVehicle() {}
 void AcknowledgeVehicleFire(uint64_t) {}
 bool CopyLocalCar(LocalCarState& out) {
     out = LocalCarState{};

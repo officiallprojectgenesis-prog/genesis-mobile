@@ -169,7 +169,11 @@ void RetireOldRwTexture(void* oldTex) {
     while (g_retiredRwTextures.size() > 64) {
         void* oldest = g_retiredRwTextures.front();
         g_retiredRwTextures.erase(g_retiredRwTextures.begin());
-        if (oldest) g_rw.destroyTexture(oldest);
+        if (oldest) {
+            int& refs = Field<int>(oldest, 0x64);
+            if (refs > 0x8000) refs = 1;
+            g_rw.destroyTexture(oldest);
+        }
     }
 }
 
@@ -228,6 +232,7 @@ void* BuildRwTextureFromImage(const DxShader::Image& src, const char* name, uint
     if (!tex) return nullptr;
 
     Field<uint16_t>(tex, kRwTextureFilterOff) = SafeNonMipFilter(origFilterBits);
+    Field<int>(tex, 0x64) += 0x10000;
     g_rw.setTextureName(tex, name ? name : "mta_shader_tex");
     g_rw.setTextureMaskName(tex, "");
     return tex;
@@ -784,6 +789,7 @@ void TickWorldShaderReplacements() {
         captured = g_seenTextures.size();
     }
     static size_t lastCapturedLogged = 0;
+    static int revSummaryLogs = 0;
     if (captured >= lastCapturedLogged + 50 || lastCapturedLogged == 0) {
         lastCapturedLogged = captured;
         WSH_LOGI("Status: captured=%zu replaced=%d active=%d",
@@ -793,6 +799,10 @@ void TickWorldShaderReplacements() {
             const std::string summary = WorldShaders::DebugSummary();
             WSH_LOGI("MatchSummary: %s", summary.c_str());
         }
+    } else if (revChanged && revSummaryLogs < 20) {
+        ++revSummaryLogs;
+        const std::string summary = WorldShaders::DebugSummary();
+        WSH_LOGI("MatchSummary(rev): %s", summary.c_str());
     }
 }
 

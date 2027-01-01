@@ -1,4 +1,5 @@
 #include "PlayerPedPort.h"
+#include "ControlMask.h"
 #include "GameEngine.h"
 #include "../shared/EngineAssets.h"
 #include "../shared/ControlToggles.h"
@@ -836,6 +837,10 @@ bool HookIsReleased(int widget, void* out, int arg) {
     if (g_remoteContext) {
         if (out) std::memset(out, 0, 8);
         return false;
+    }
+    if (widget == 0 && LocalVehicleId() == 0xFFFFFFFFu && ConsumeVirtualEnterVehiclePulse()) {
+        if (out) std::memset(out, 0, 8);
+        return true;
     }
     if (!TouchWidgetUsable(widget)) {
         if (out) std::memset(out, 0, 8);

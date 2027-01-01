@@ -521,6 +521,8 @@ bool ConsumeLocalVehicleEvent(LocalVehicleEvent& out);
 uint32_t LocalVehicleId();
 // True when on foot and within enter range of a streamed-in vehicle.
 bool LocalNearVehicle();
+// Schedules a game-thread fallback to start CTaskComplexEnterCarAsDriver if native pad entry did not start one.
+void RequestLocalEnterNearestVehicle();
 // The local player's own car, for PLAYER_VEHICLE_PURESYNC (packet 33, driver). Sampled on the game thread in
 // WatchLocalVehicle with SampleHostedCar, so the units match HostedCar: rotation in degrees [0, 360), move and
 // turn speed per frame from the body. health is CVehicle::m_fHealth (+0x634).

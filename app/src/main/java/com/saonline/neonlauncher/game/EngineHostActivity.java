@@ -309,9 +309,11 @@ public final class EngineHostActivity extends GTASA {
     private native void nativeSetVirtualExitVehicle(boolean pressed);
     private native void nativeSetVirtualWalk(int x, int y);
     private native void nativeSetVirtualOnFootActions(boolean sprint, boolean jump, boolean attack, boolean duck, boolean aim);
+    private native void nativeTriggerVirtualEnterVehicle();
     private native void nativeSetSteeringArrowsEnabled(boolean enabled);
     private native boolean nativeLocalInVehicle();
     private native boolean nativeLocalNearVehicle();
+    private native boolean nativeLocalHasAimWeapon();
     private GenesisControlsOverlay controlsOverlay;
     private boolean steeringPollRunning;
     private final Runnable steeringPollTask = new Runnable() {
@@ -324,6 +326,7 @@ public final class EngineHostActivity extends GTASA {
             boolean show = false;
             boolean inVeh = false;
             boolean nearVeh = false;
+            boolean canAim = false;
             if (clientReady && foreground) {
                 try {
                     boolean uiBlocking = hudRowHidden
@@ -335,15 +338,16 @@ public final class EngineHostActivity extends GTASA {
                     if (show) {
                         inVeh = nativeLocalInVehicle();
                         nearVeh = !inVeh && nativeLocalNearVehicle();
+                        canAim = !inVeh && nativeLocalHasAimWeapon();
                     }
                 } catch (UnsatisfiedLinkError ignored) {
                     show = false;
                 }
             }
             if (controlsOverlay != null) {
-                controlsOverlay.updateState(show, inVeh, nearVeh);
+                controlsOverlay.updateState(show, inVeh, nearVeh, canAim);
             }
-            mapHandler.postDelayed(this, 100L);
+            mapHandler.postDelayed(this, 80L);
         }
     };
 
@@ -367,6 +371,7 @@ public final class EngineHostActivity extends GTASA {
             public void onEnterVehicle() {
                 if (!clientReady) return;
                 try {
+                    nativeTriggerVirtualEnterVehicle();
                     nativeKeyEvent("f", true);
                     mapHandler.postDelayed(() -> {
                         if (clientReady) {
@@ -415,7 +420,7 @@ public final class EngineHostActivity extends GTASA {
     private void stopSteeringPoll() {
         steeringPollRunning = false;
         mapHandler.removeCallbacks(steeringPollTask);
-        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false);
+        if (controlsOverlay != null) controlsOverlay.updateState(false, false, false, false);
     }
     // Keeps the Wi-Fi radio out of power save while the game runs. Device 2026-11-14 04:30:57 (UTC-3): traffic stopped in
     // both directions at once while client and server kept running; the server timed the phone out 6 s later
