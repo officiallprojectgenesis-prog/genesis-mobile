@@ -16,8 +16,9 @@ namespace {
 using Rgba = std::array<uint8_t, 4>;
 using Palette = std::array<Rgba, 4>;
 struct Paint {
-    uint32_t id;
-    Palette colors;
+    uint32_t id = 0;
+    Palette colors{};
+    bool hasColors = false;
     bool firstDraw = true;
 };
 std::mutex mutex;
@@ -39,23 +40,28 @@ Rgba MaterialColor(VehicleRgb rgb) {
 
 void PaintMaterials(void* clump) {
     if (!original) return;
+    if (clump) {
+        // Record original material RwTextures BEFORE CVehicleModelInfo::SetEditableMaterials
+        // overwrites carplate/plate materials with GTA's dynamic m_pCustomPlateTexture.
+        WorldRPG::Gta::PrepareVehicleClumpShaders(clump);
+    }
     if (!clump || !palette || !indices) {
         original(clump);
         if (clump) WorldRPG::Gta::ApplyVehicleClumpShaders(clump, 0);
         return;
     }
-    Palette draw;
-    bool found = false;
+    Palette draw{};
+    bool hasColors = false;
     uint32_t vehicleId = 0;
     {
         std::lock_guard lock(mutex);
         auto it = paints.find(clump);
         if (it != paints.end()) {
-            found = true;
             vehicleId = it->second.id;
+            hasColors = it->second.hasColors;
             draw = it->second.colors;
             static unsigned samples = 0;
-            if (it->second.firstDraw && samples < 16) {
+            if (hasColors && it->second.firstDraw && samples < 16) {
                 ++samples;
                 it->second.firstDraw = false;
                 __android_log_print(ANDROID_LOG_INFO, "WorldRPGNeon",
@@ -64,9 +70,9 @@ void PaintMaterials(void* clump) {
             }
         }
     }
-    if (!found) {
+    if (!hasColors) {
         original(clump);
-        WorldRPG::Gta::ApplyVehicleClumpShaders(clump, 0);
+        WorldRPG::Gta::ApplyVehicleClumpShaders(clump, vehicleId);
         return;
     }
 
@@ -118,9 +124,25 @@ void Install(void* handle) {
 #endif
 }
 
+void TrackEntity(void* clump, uint32_t id) {
+    if (!clump || !original) return;
+    std::lock_guard lock(mutex);
+    auto it = paints.find(clump);
+    if (it != paints.end()) {
+        it->second.id = id;
+    } else {
+        Paint paint;
+        paint.id = id;
+        paint.hasColors = false;
+        paints.emplace(clump, paint);
+    }
+}
+
 void Track(void* clump, uint32_t id, const VehicleColors& colors) {
     if (!clump || !original) return;
-    Paint paint{id, {}};
+    Paint paint;
+    paint.id = id;
+    paint.hasColors = true;
     for (unsigned i = 0; i < paint.colors.size(); ++i) paint.colors[i] = MaterialColor(colors.rgb[i]);
     std::lock_guard lock(mutex);
     paints.insert_or_assign(clump, paint);

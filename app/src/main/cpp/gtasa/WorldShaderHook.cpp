@@ -58,6 +58,7 @@ struct RwApi {
     RwTexDictForAllFn forEachTexture = nullptr;
     RpClumpForAllAtomicsFn clumpForAllAtomics = nullptr;
     RpGeomForAllMaterialsFn geomForAllMaterials = nullptr;
+    void* (*firstAtomic)(void* clump) = nullptr;
     void* (*createImage)(int w, int h, int depth) = nullptr;
     void* (*allocateImagePixels)(void* image) = nullptr;
     int (*destroyImage)(void* image) = nullptr;
@@ -526,6 +527,7 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
 
 struct ClumpShaderWalkCtx {
     uint32_t vehicleId = 0;
+    bool prepareOnly = false;
 };
 
 bool IsOwnedRwTexture(void* tex) {
@@ -543,26 +545,65 @@ bool LookupSeenTextureName(void* tex, std::string& outName) {
     return true;
 }
 
+bool ExtractValidRwTextureName(void* tex, std::string& outName) {
+    if (LookupSeenTextureName(tex, outName) && !outName.empty()) return true;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(tex);
+    if (addr < 0x10000u || (addr & 0x7u) != 0) return false;
+    void* raster = Field<void*>(tex, kRwTextureRasterOff);
+    const uintptr_t rAddr = reinterpret_cast<uintptr_t>(raster);
+    if (rAddr < 0x10000u || (rAddr & 0x7u) != 0) return false;
+    const char* rawName = reinterpret_cast<const char*>(addr + kRwTextureNameOff);
+    size_t len = 0;
+    while (len < kRwTextureNameLen && rawName[len] != '\0') {
+        const unsigned char ch = static_cast<unsigned char>(rawName[len]);
+        if (ch < 0x20u || ch > 0x7Eu) return false;
+        ++len;
+    }
+    if (len == 0 || len == kRwTextureNameLen) return false;
+    outName.assign(rawName, len);
+    return true;
+}
+
 void* GeomMaterialWalkCb(void* material, void* user) {
     if (!material || !user) return material;
     auto* ctx = static_cast<ClumpShaderWalkCtx*>(user);
     void* curTex = Field<void*>(material, kRpMaterialTextureOff);
     if (!curTex) return material;
 
-    auto it = g_materialOrigTex.find(material);
-    if (it != g_materialOrigTex.end()) {
-        if (curTex != it->second.origTex && !IsOwnedRwTexture(curTex)) {
+    if (ctx->prepareOnly) {
+        auto it = g_materialOrigTex.find(material);
+        if (it != g_materialOrigTex.end()) {
+            if (curTex == it->second.origTex) return material;
+            if (IsOwnedRwTexture(curTex)) {
+                Field<void*>(material, kRpMaterialTextureOff) = it->second.origTex;
+                g_activeOverriddenMaterials.erase(material);
+                return material;
+            }
+            std::string dummy;
+            if (LookupSeenTextureName(it->second.origTex, dummy)) {
+                Field<void*>(material, kRpMaterialTextureOff) = it->second.origTex;
+                g_activeOverriddenMaterials.erase(material);
+                return material;
+            }
             g_activeOverriddenMaterials.erase(material);
             g_materialOrigTex.erase(it);
-            it = g_materialOrigTex.end();
         }
+        if (IsOwnedRwTexture(curTex)) return material;
+        std::string texName;
+        if (ExtractValidRwTextureName(curTex, texName)) {
+            g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(texName)});
+        }
+        return material;
     }
+
+    auto it = g_materialOrigTex.find(material);
     if (it == g_materialOrigTex.end()) {
-        std::string seenName;
-        if (!LookupSeenTextureName(curTex, seenName) || seenName.empty()) {
+        if (IsOwnedRwTexture(curTex)) return material;
+        std::string texName;
+        if (!ExtractValidRwTextureName(curTex, texName)) {
             return material;
         }
-        it = g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(seenName)}).first;
+        it = g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(texName)}).first;
     }
 
     void* const origTex = it->second.origTex;
@@ -587,29 +628,77 @@ void* GeomMaterialWalkCb(void* material, void* user) {
         }
     }
 
-    if (curTex != origTex) {
+    if (curTex != origTex && IsOwnedRwTexture(curTex)) {
         Field<void*>(material, kRpMaterialTextureOff) = origTex;
         g_activeOverriddenMaterials.erase(material);
     }
     return material;
 }
 
+void WalkGeometryMaterials(void* geom, ClumpShaderWalkCtx* ctx) {
+    if (!geom || !ctx) return;
+    if (g_rw.geomForAllMaterials) {
+        g_rw.geomForAllMaterials(geom, &GeomMaterialWalkCb, ctx);
+        return;
+    }
+    // Direct RpGeometry->matList fallback (+0x28 materials, +0x30 numMaterials, +0x34 space).
+    void** mats = Field<void**>(geom, 0x28);
+    const int32_t numMats = Field<int32_t>(geom, 0x30);
+    const int32_t space = Field<int32_t>(geom, 0x34);
+    if (mats && numMats > 0 && numMats <= space && numMats <= 256) {
+        for (int32_t i = 0; i < numMats; ++i) {
+            if (mats[i]) GeomMaterialWalkCb(mats[i], ctx);
+        }
+    }
+}
+
 void* AtomicMaterialWalkCb(void* atomic, void* user) {
     if (!atomic || !user) return atomic;
     void* geom = Field<void*>(atomic, kRpAtomicGeometryOff);
-    if (geom && g_rw.geomForAllMaterials) {
-        g_rw.geomForAllMaterials(geom, &GeomMaterialWalkCb, user);
+    if (geom) {
+        WalkGeometryMaterials(geom, static_cast<ClumpShaderWalkCtx*>(user));
     }
     return atomic;
 }
 
+void WalkClumpMaterials(void* clump, ClumpShaderWalkCtx& ctx) {
+    if (!clump) return;
+    if (g_rw.clumpForAllAtomics) {
+        g_rw.clumpForAllAtomics(clump, &AtomicMaterialWalkCb, &ctx);
+        return;
+    }
+    // Direct RpClump->atomicList (RwLinkList at +0x10; RpAtomic inClumpLink at +0x60, clump at +0x58).
+    auto* listHead = reinterpret_cast<uint8_t*>(clump) + 0x10;
+    void* link = Field<void*>(listHead, 0x00);
+    int walked = 0;
+    for (int guard = 0; link && link != listHead && guard < 128; ++guard) {
+        void* atomic = static_cast<uint8_t*>(link) - 0x60;
+        if (Field<uint8_t>(atomic, 0x00) != 1 || Field<void*>(atomic, 0x58) != clump) break;
+        AtomicMaterialWalkCb(atomic, &ctx);
+        ++walked;
+        link = Field<void*>(link, 0x00);
+    }
+    if (walked == 0 && g_rw.firstAtomic) {
+        if (void* first = g_rw.firstAtomic(clump)) {
+            AtomicMaterialWalkCb(first, &ctx);
+        }
+    }
+}
+
 }  // namespace
 
-void ApplyVehicleClumpShaders(void* clump, uint32_t vehicleId) {
-    if (!clump || !g_rw.Ready() || !g_rw.clumpForAllAtomics || !g_rw.geomForAllMaterials) return;
+void PrepareVehicleClumpShaders(void* clump) {
+    if (!clump || !g_rw.Ready()) return;
     if (!WorldShaders::HasAnyEntityMatches() && g_activeOverriddenMaterials.empty()) return;
-    ClumpShaderWalkCtx ctx{vehicleId};
-    g_rw.clumpForAllAtomics(clump, &AtomicMaterialWalkCb, &ctx);
+    ClumpShaderWalkCtx ctx{0, true};
+    WalkClumpMaterials(clump, ctx);
+}
+
+void ApplyVehicleClumpShaders(void* clump, uint32_t vehicleId) {
+    if (!clump || !g_rw.Ready()) return;
+    if (!WorldShaders::HasAnyEntityMatches() && g_activeOverriddenMaterials.empty()) return;
+    ClumpShaderWalkCtx ctx{vehicleId, false};
+    WalkClumpMaterials(clump, ctx);
 }
 
 void* OnWorldTextureRead(void* rwTexture, const char* name) {
@@ -741,6 +830,8 @@ void InstallWorldShaderHook(void* gtasaHandle) {
         g_rw.geomForAllMaterials = reinterpret_cast<RpGeomForAllMaterialsFn>(
             dlsym(gtasaHandle, "RpGeometryForAllMaterials"));
     }
+    g_rw.firstAtomic = reinterpret_cast<decltype(g_rw.firstAtomic)>(
+        dlsym(gtasaHandle, "_Z14GetFirstAtomicP7RpClump"));
     g_rw.createImage = reinterpret_cast<decltype(g_rw.createImage)>(dlsym(gtasaHandle, "_Z13RwImageCreateiii"));
     g_rw.allocateImagePixels = reinterpret_cast<decltype(g_rw.allocateImagePixels)>(dlsym(gtasaHandle, "_Z21RwImageAllocatePixelsP7RwImage"));
     g_rw.destroyImage = reinterpret_cast<decltype(g_rw.destroyImage)>(dlsym(gtasaHandle, "_Z14RwImageDestroyP7RwImage"));

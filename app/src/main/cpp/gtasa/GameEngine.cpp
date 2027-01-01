@@ -2634,6 +2634,7 @@ static void ApplyVehiclePresentation(uint32_t id, RemoteCar& car, void* body) {
         VehiclePaint::Forget(car.paintClump);
         car.paintClump = clump;
         car.appliedColors.reset();
+        if (clump) VehiclePaint::TrackEntity(clump, id);
     }
     if (clump && car.colors && car.appliedColors != car.colors->rgb) {
         VehiclePaint::Track(clump, id, *car.colors);
@@ -2877,8 +2878,13 @@ static void SuppressNativeTouchWidgets() {
     static void* library = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
     static auto* widgets = library ? static_cast<unsigned char* const*>(
         dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
-    static void* playerInfoDraw = library ? dlsym(library, "_ZN17CWidgetPlayerInfo4DrawEv") : nullptr;
-    static void* radarDraw = library ? dlsym(library, "_ZN12CWidgetRadar4DrawEv") : nullptr;
+    static void* enterCarDraw = library ? dlsym(library, "_ZN21CWidgetButtonEnterCar4DrawEv") : nullptr;
+    static void* btnDraw = library ? dlsym(library, "_ZN13CWidgetButton4DrawEv") : nullptr;
+    static void* animBtnDraw = library ? dlsym(library, "_ZN21CWidgetButtonAnimated4DrawEv") : nullptr;
+    static void* hydraBtnDraw = library ? dlsym(library, "_ZN23CWidgetButtonHydraulics4DrawEv") : nullptr;
+    static void* attackBtnDraw = library ? dlsym(library, "_ZN19CWidgetButtonAttack4DrawEv") : nullptr;
+    static void* sprintBtnDraw = library ? dlsym(library, "_ZN19CWidgetButtonSprint4DrawEv") : nullptr;
+    static void* vcShootDraw = library ? dlsym(library, "_ZN20CWidgetButtonVcShoot4DrawEv") : nullptr;
     if (!widgets) return;
     for (size_t i = 0; i < 190; ++i) {
         unsigned char* widget = widgets[i];
@@ -2886,11 +2892,15 @@ static void SuppressNativeTouchWidgets() {
         auto* vtable = *reinterpret_cast<void* const* const*>(widget);
         if (!vtable) continue;
         void* draw = vtable[5];
-        if (draw && (draw == playerInfoDraw || draw == radarDraw)) continue;
-        if (i == 160 || i == 161) {
-            // Keep camera-look swipe region enabled for input, but zero draw alpha so nothing renders.
-            widget[0x58] = 0;
-        } else {
+        // Leave CWidgetRegionLook / CWidgetRegion (160, 161, etc.), radar, and playerInfo completely
+        // untouched so 1-finger and 2-finger screen camera rotation works natively without interruption.
+        const bool isButtonDraw = draw && (draw == enterCarDraw || draw == btnDraw || draw == animBtnDraw ||
+                                           draw == hydraBtnDraw || draw == attackBtnDraw ||
+                                           draw == sprintBtnDraw || draw == vcShootDraw);
+        const bool isControlSlot = (i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 7 ||
+                                    i == 18 || i == 19 || i == 21 || i == 22 || i == 31 ||
+                                    i == 167 || i == 168 || i == 172);
+        if (isButtonDraw || isControlSlot) {
             widget[0x59] = 0;
             widget[0x58] = 0;
         }

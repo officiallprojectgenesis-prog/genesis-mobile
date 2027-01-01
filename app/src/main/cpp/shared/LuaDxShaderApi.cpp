@@ -16,6 +16,7 @@
 namespace WorldRPG::JniBridge {
 bool LoadPixels(const std::string&,std::vector<uint32_t>&,unsigned&,unsigned&);
 bool StorePixels(const std::string&,const std::vector<uint32_t>&,unsigned,unsigned);
+bool FlushRenderTarget(const std::string&,const std::string&);
 }
 namespace WorldRPG::DxShader {
 namespace {
@@ -151,6 +152,27 @@ int ValueLua(lua_State* L) {
         if(isDynamic && element->worldSnapshot.effect) {
             std::lock_guard<std::mutex> lock(worldSnapshotMutex);
             element->dynamicSources[key]=source;
+        }
+        if(source.rfind("rt:",0)==0) {
+            const std::string rtId=source.substr(3);
+            const std::string pending=Script::ActiveVmPendingDraw();
+            const std::string marker="G "+rtId+" ";
+            size_t pos=pending.find(marker);
+            if(pos!=std::string::npos) {
+                std::string slice;
+                while(pos!=std::string::npos) {
+                    size_t end=pending.find("\nG",pos+marker.size());
+                    if(end==std::string::npos) {
+                        slice.append(pending,pos,std::string::npos);
+                        break;
+                    }
+                    slice.append(pending,pos,end-pos);
+                    slice.push_back('\n');
+                    slice.append("G\n");
+                    pos=pending.find(marker,end+2);
+                }
+                JniBridge::FlushRenderTarget(source,slice);
+            }
         }
         Image image;
         if(!JniBridge::LoadPixels(source,image.pixels,image.width,image.height)) {
