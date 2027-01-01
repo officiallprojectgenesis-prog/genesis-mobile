@@ -1,4 +1,5 @@
 #include "VehiclePaint.h"
+#include "WorldShaderHook.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -38,14 +39,20 @@ Rgba MaterialColor(VehicleRgb rgb) {
 
 void PaintMaterials(void* clump) {
     if (!original) return;
-    if (!clump || !palette || !indices) return original(clump);
+    if (!clump || !palette || !indices) {
+        original(clump);
+        if (clump) WorldRPG::Gta::ApplyVehicleClumpShaders(clump, 0);
+        return;
+    }
     Palette draw;
     bool found = false;
+    uint32_t vehicleId = 0;
     {
         std::lock_guard lock(mutex);
         auto it = paints.find(clump);
         if (it != paints.end()) {
             found = true;
+            vehicleId = it->second.id;
             draw = it->second.colors;
             static unsigned samples = 0;
             if (it->second.firstDraw && samples < 16) {
@@ -57,7 +64,11 @@ void PaintMaterials(void* clump) {
             }
         }
     }
-    if (!found) return original(clump);
+    if (!found) {
+        original(clump);
+        WorldRPG::Gta::ApplyVehicleClumpShaders(clump, 0);
+        return;
+    }
 
     // The GTA render thread copies palette entries into the materials during this call.
     // Desktop HOOK_VehCol/HOOK_VehColCB similarly gives each vehicle four RGB slots.
@@ -72,6 +83,7 @@ void PaintMaterials(void* clump) {
     original(clump);
     std::memcpy(palette, saved.data(), sizeof saved);
     std::memcpy(indices, oldIndices.data(), oldIndices.size());
+    WorldRPG::Gta::ApplyVehicleClumpShaders(clump, vehicleId);
 }
 } // namespace
 

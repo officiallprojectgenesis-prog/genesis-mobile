@@ -54,6 +54,11 @@ Layers Resolve(const std::string& textureName, uint32_t entity, int entityType);
 // Fallback for native draw paths that do not yet carry a per-entity ElementID (e.g. vehicle
 // license plate shaders applied to a specific vehicle element).
 Layers ResolveAnyEntity(const std::string& textureName, int entityType);
+// Ordered candidate base shaders (highest priority / pattern specificity / newest creation first)
+// so callers that only perform RwTexture replacement can skip procedural texCount=0 wildcard shaders.
+std::vector<uint32_t> ResolveBaseCandidates(const std::string& textureName, uint32_t entity,
+                                            int entityType, bool allowAnyEntityFallback);
+bool HasAnyEntityMatches();
 
 // True while any match exists, so the renderer can skip the lookup.
 bool Active();

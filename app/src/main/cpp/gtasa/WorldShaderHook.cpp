@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #define WSH_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WorldRPGNeon", "WorldShader: " __VA_ARGS__)
@@ -23,15 +24,19 @@
 namespace WorldRPG::Gta {
 namespace {
 
-// Verified libGTASA.so 2.10 arm64 offsets (EngineModelLoader.cpp):
+// Verified libGTASA.so 2.10 arm64 offsets (EngineModelLoader.cpp / RenderGuard.cpp):
 //   CTxdStore::ms_pTxdPool = CPool<TxdDef>* (m_pObjects +0x00, m_byteMap +0x08, m_nSize +0x10)
 //   TxdDef stride 0x40, TxdDef +0x00 = RwTexDictionary*
+//   RpAtomic  +0x30: RpGeometry* geometry
+//   RpMaterial+0x00: RwTexture* texture
 //   RwTexture +0x00: RwRaster* raster
 //   RwTexture +0x20: 32-byte C string name
 //   RwTexture +0x60: uint16 filter/addressing (bits 0..7 filter, 8..11 uAddr, 12..15 vAddr)
 //   RwImage   +0x10: int32 stride
 //   RwImage   +0x18: uint8_t* cpPixels
 constexpr size_t kTxdDefStride = 0x40;
+constexpr size_t kRpAtomicGeometryOff = 0x30;
+constexpr size_t kRpMaterialTextureOff = 0x00;
 constexpr size_t kRwTextureRasterOff = 0x00;
 constexpr size_t kRwTextureNameOff = 0x20;
 constexpr size_t kRwTextureNameLen = 32;
@@ -43,12 +48,16 @@ constexpr size_t kRwImagePixelsOff = 0x18;
 constexpr int kRwRasterTexture8888 = 0x0504;
 
 using RwTexDictForAllFn = void* (*)(const void* dict, void* (*cb)(void*, void*), void* data);
+using RpClumpForAllAtomicsFn = void* (*)(void* clump, void* (*cb)(void*, void*), void* data);
+using RpGeomForAllMaterialsFn = void* (*)(void* geom, void* (*cb)(void*, void*), void* data);
 using TextureSetFn = void (*)(void* texture);
 using DrawElementsFn = void (*)(unsigned mode, int count, unsigned type, const void* indices);
 
 struct RwApi {
     void** txdPoolSlot = nullptr;
     RwTexDictForAllFn forEachTexture = nullptr;
+    RpClumpForAllAtomicsFn clumpForAllAtomics = nullptr;
+    RpGeomForAllMaterialsFn geomForAllMaterials = nullptr;
     void* (*createImage)(int w, int h, int depth) = nullptr;
     void* (*allocateImagePixels)(void* image) = nullptr;
     int (*destroyImage)(void* image) = nullptr;
@@ -89,6 +98,11 @@ struct PatchedTexState {
     std::string texName;
 };
 
+struct OrigMaterialInfo {
+    void* origTex = nullptr;
+    std::string origName;
+};
+
 TextureSetFn g_origTextureSet = nullptr;
 DrawElementsFn g_origDrawElements = nullptr;
 RwApi g_rw;
@@ -100,11 +114,14 @@ std::atomic<bool> g_texHookInstalled{false};
 
 std::mutex g_rwCacheMutex;
 std::unordered_map<uint32_t, CachedRwReplacement> g_rwCache;
+std::unordered_set<void*> g_ownedRwTextures;
 std::vector<void*> g_retiredRwTextures;
 std::vector<void*> g_retiredRwRasters;
 
-// Only accessed on the game thread inside TickWorldShaderReplacements().
+// Only accessed on the game thread inside TickWorldShaderReplacements() / ApplyVehicleClumpShaders().
 std::unordered_map<void*, PatchedTexState> g_patchedTextures;
+std::unordered_map<void*, OrigMaterialInfo> g_materialOrigTex;
+std::unordered_set<void*> g_activeOverriddenMaterials;
 // Populated from EngineModelLoader's verified RwTextureRead hook (catches mobile .texdb textures).
 std::mutex g_seenMutex;
 std::unordered_map<void*, std::string> g_seenTextures;
@@ -270,35 +287,28 @@ void* GetOrCreateReplacementRwRaster(uint32_t shaderId, const std::string& texNa
     return newRaster;
 }
 
+uint32_t PickBestTextureShader(const std::string& texName, uint32_t entityId,
+                               int entityType, bool allowAnyEntityFallback) {
+    const std::vector<uint32_t> candidates =
+        WorldShaders::ResolveBaseCandidates(texName, entityId, entityType, allowAnyEntityFallback);
+    for (uint32_t shaderId : candidates) {
+        DxShader::WorldShaderSnapshot snap;
+        std::string texKey;
+        const DxShader::Image* image = nullptr;
+        if (SelectShaderImage(shaderId, snap, texKey, image)) {
+            return shaderId;
+        }
+    }
+    return 0;
+}
+
 void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, const std::string& texName) {
     if (!g_rw.Ready() || !shaderId || !origTexture) return nullptr;
 
     DxShader::WorldShaderSnapshot snap;
     std::string texKey;
     const DxShader::Image* image = nullptr;
-    const bool hasImage = SelectShaderImage(shaderId, snap, texKey, image);
-
-    DxShader::Image placeholder;
-    if (!hasImage) {
-        if (!snap.effect) return nullptr;
-        std::string lower = texName;
-        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        const bool isPlate = lower.find("plate") != std::string::npos ||
-                             lower.find("nomer") != std::string::npos ||
-                             lower.find("license") != std::string::npos;
-        if (!isPlate) return nullptr;
-        placeholder.width = 1;
-        placeholder.height = 1;
-        placeholder.pixels = {0xFFFFFFFFu};
-        image = &placeholder;
-        texKey = "__pending__";
-        static int pendingDiag = 0;
-        if (pendingDiag++ < 16) {
-            WSH_LOGI("Plate pending shader=%u tex='%s' texCount=%zu rev=%llu",
-                     shaderId, texName.c_str(), snap.textures.size(),
-                     static_cast<unsigned long long>(snap.revision));
-        }
-    }
+    if (!SelectShaderImage(shaderId, snap, texKey, image)) return nullptr;
 
     std::lock_guard<std::mutex> lock(g_rwCacheMutex);
     auto& entry = g_rwCache[shaderId];
@@ -314,6 +324,7 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
     if (!entry.rwTexture) {
         void* newTex = BuildRwTextureFromImage(*image, texName.c_str(), origFilterBits);
         if (!newTex) return nullptr;
+        g_ownedRwTextures.insert(newTex);
         entry.rwTexture = newTex;
         entry.rwRaster = Field<void*>(newTex, kRwTextureRasterOff);
         entry.revision = snap.revision;
@@ -325,9 +336,6 @@ void* GetOrCreateReplacementRwTexture(uint32_t shaderId, void* origTexture, cons
         return newTex;
     }
 
-    // Update the raster on our OWN RwTextureCreate-backed RwTexture* so vehicles/models
-    // that already received it (e.g. plate1 loaded before onClientRender) show the real texture.
-    if (!hasImage) return entry.rwTexture;
     void* newRaster = BuildRwRasterFromImage(*image);
     if (!newRaster) return entry.rwTexture;
     void* oldRaster = Field<void*>(entry.rwTexture, kRwTextureRasterOff);
@@ -480,12 +488,9 @@ void HookTextureSet(void* texture) {
         const std::string texName = TextureName(texture);
         if (!texName.empty()) {
             WorldShaderRuntime::RecordVisibleTexture(texName);
-            WorldShaders::Layers layers = WorldShaders::Resolve(texName, 0, WorldShaders::kAll);
-            if (layers.base == 0 && layers.layers.empty()) {
-                layers = WorldShaders::ResolveAnyEntity(texName, WorldShaders::kAll);
-            }
-            if (layers.base != 0) {
-                if (void* replacement = GetOrCreateReplacementRwTexture(layers.base, texture, texName)) {
+            const uint32_t shaderId = PickBestTextureShader(texName, 0, WorldShaders::kAll, true);
+            if (shaderId != 0) {
+                if (void* replacement = GetOrCreateReplacementRwTexture(shaderId, texture, texName)) {
                     g_currentReplacedByRw.store(true, std::memory_order_relaxed);
                     if (g_origTextureSet) g_origTextureSet(replacement);
                     return;
@@ -519,14 +524,100 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
                                              nullptr, emit);
 }
 
+struct ClumpShaderWalkCtx {
+    uint32_t vehicleId = 0;
+};
+
+bool IsOwnedRwTexture(void* tex) {
+    if (!tex) return false;
+    std::lock_guard<std::mutex> lock(g_rwCacheMutex);
+    return g_ownedRwTextures.count(tex) != 0;
+}
+
+bool LookupSeenTextureName(void* tex, std::string& outName) {
+    if (!tex) return false;
+    std::lock_guard<std::mutex> lock(g_seenMutex);
+    auto it = g_seenTextures.find(tex);
+    if (it == g_seenTextures.end()) return false;
+    outName = it->second;
+    return true;
+}
+
+void* GeomMaterialWalkCb(void* material, void* user) {
+    if (!material || !user) return material;
+    auto* ctx = static_cast<ClumpShaderWalkCtx*>(user);
+    void* curTex = Field<void*>(material, kRpMaterialTextureOff);
+    if (!curTex) return material;
+
+    auto it = g_materialOrigTex.find(material);
+    if (it != g_materialOrigTex.end()) {
+        if (curTex != it->second.origTex && !IsOwnedRwTexture(curTex)) {
+            g_activeOverriddenMaterials.erase(material);
+            g_materialOrigTex.erase(it);
+            it = g_materialOrigTex.end();
+        }
+    }
+    if (it == g_materialOrigTex.end()) {
+        std::string seenName;
+        if (!LookupSeenTextureName(curTex, seenName) || seenName.empty()) {
+            return material;
+        }
+        it = g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(seenName)}).first;
+    }
+
+    void* const origTex = it->second.origTex;
+    const std::string& origName = it->second.origName;
+    const uint32_t shaderId = (ctx->vehicleId != 0)
+        ? PickBestTextureShader(origName, ctx->vehicleId, WorldShaders::kVehicle, false)
+        : PickBestTextureShader(origName, 0, WorldShaders::kVehicle, false);
+
+    if (shaderId != 0) {
+        if (void* replacement = GetOrCreateReplacementRwTexture(shaderId, origTex, origName)) {
+            if (curTex != replacement) {
+                Field<void*>(material, kRpMaterialTextureOff) = replacement;
+                g_activeOverriddenMaterials.insert(material);
+                static int vehSwapLog = 0;
+                if (vehSwapLog < 24) {
+                    ++vehSwapLog;
+                    WSH_LOGI("VehicleClump entity=%u replaced '%s' -> shader=%u rwTex=%p",
+                             ctx->vehicleId, origName.c_str(), shaderId, replacement);
+                }
+            }
+            return material;
+        }
+    }
+
+    if (curTex != origTex) {
+        Field<void*>(material, kRpMaterialTextureOff) = origTex;
+        g_activeOverriddenMaterials.erase(material);
+    }
+    return material;
+}
+
+void* AtomicMaterialWalkCb(void* atomic, void* user) {
+    if (!atomic || !user) return atomic;
+    void* geom = Field<void*>(atomic, kRpAtomicGeometryOff);
+    if (geom && g_rw.geomForAllMaterials) {
+        g_rw.geomForAllMaterials(geom, &GeomMaterialWalkCb, user);
+    }
+    return atomic;
+}
+
 }  // namespace
+
+void ApplyVehicleClumpShaders(void* clump, uint32_t vehicleId) {
+    if (!clump || !g_rw.Ready() || !g_rw.clumpForAllAtomics || !g_rw.geomForAllMaterials) return;
+    if (!WorldShaders::HasAnyEntityMatches() && g_activeOverriddenMaterials.empty()) return;
+    ClumpShaderWalkCtx ctx{vehicleId};
+    g_rw.clumpForAllAtomics(clump, &AtomicMaterialWalkCb, &ctx);
+}
 
 void* OnWorldTextureRead(void* rwTexture, const char* name) {
     if (!rwTexture || !name || !name[0]) return nullptr;
     std::string texName(name);
     {
         std::lock_guard<std::mutex> lock(g_seenMutex);
-        if (g_seenTextures.size() < 16384) {
+        if (g_seenTextures.size() < 65536) {
             g_seenTextures[rwTexture] = texName;
         }
     }
@@ -557,19 +648,17 @@ void* OnWorldTextureRead(void* rwTexture, const char* name) {
         ~ResetGuard() { flag = false; }
     } guard{inReadPatch};
 
-    // Match all-entities shaders first (snowmod), then per-entity shaders (vehicle license plates).
-    WorldShaders::Layers layers = WorldShaders::Resolve(texName, 0, WorldShaders::kAll);
-    if (layers.base == 0 && layers.layers.empty()) {
-        layers = WorldShaders::ResolveAnyEntity(texName, WorldShaders::kAll);
-    }
-    if (layers.base == 0) return nullptr;
+    // Apply all-entities texture shaders at read time (snowmod, billboards). Per-vehicle shaders
+    // (license plates) are applied per-clump in ApplyVehicleClumpShaders so each car shows its own plate.
+    const uint32_t shaderId = PickBestTextureShader(texName, 0, WorldShaders::kAll, false);
+    if (shaderId == 0) return nullptr;
 
-    void* replacement = GetOrCreateReplacementRwTexture(layers.base, rwTexture, texName);
+    void* replacement = GetOrCreateReplacementRwTexture(shaderId, rwTexture, texName);
     if (replacement) {
         const int patched = g_loggedPatchedCount.fetch_add(1, std::memory_order_relaxed);
         if (patched < 12) {
             WSH_LOGI("RwTextureRead replaced '%s' -> shader=%u rwTex=%p",
-                     texName.c_str(), layers.base, replacement);
+                     texName.c_str(), shaderId, replacement);
         }
     }
     return replacement;
@@ -632,6 +721,26 @@ void InstallWorldShaderHook(void* gtasaHandle) {
     g_rw.txdPoolSlot = static_cast<void**>(dlsym(gtasaHandle, "_ZN9CTxdStore11ms_pTxdPoolE"));
     g_rw.forEachTexture = reinterpret_cast<RwTexDictForAllFn>(
         dlsym(gtasaHandle, "_Z29RwTexDictionaryForAllTexturesPK15RwTexDictionaryPFP9RwTextureS3_PvES4_"));
+    g_rw.clumpForAllAtomics = reinterpret_cast<RpClumpForAllAtomicsFn>(
+        dlsym(gtasaHandle, "_Z20RpClumpForAllAtomicsP7RpClumpPFP8RpAtomicS2_PvES3_"));
+    if (!g_rw.clumpForAllAtomics) {
+        g_rw.clumpForAllAtomics = reinterpret_cast<RpClumpForAllAtomicsFn>(
+            dlsym(gtasaHandle, "_Z20RpClumpForAllAtomicsPK7RpClumpPFP8RpAtomicS2_PvES4_"));
+    }
+    if (!g_rw.clumpForAllAtomics) {
+        g_rw.clumpForAllAtomics = reinterpret_cast<RpClumpForAllAtomicsFn>(
+            dlsym(gtasaHandle, "RpClumpForAllAtomics"));
+    }
+    g_rw.geomForAllMaterials = reinterpret_cast<RpGeomForAllMaterialsFn>(
+        dlsym(gtasaHandle, "_Z25RpGeometryForAllMaterialsP10RpGeometryPFP10RpMaterialS2_PvES3_"));
+    if (!g_rw.geomForAllMaterials) {
+        g_rw.geomForAllMaterials = reinterpret_cast<RpGeomForAllMaterialsFn>(
+            dlsym(gtasaHandle, "_Z25RpGeometryForAllMaterialsPK10RpGeometryPFP10RpMaterialS2_PvES4_"));
+    }
+    if (!g_rw.geomForAllMaterials) {
+        g_rw.geomForAllMaterials = reinterpret_cast<RpGeomForAllMaterialsFn>(
+            dlsym(gtasaHandle, "RpGeometryForAllMaterials"));
+    }
     g_rw.createImage = reinterpret_cast<decltype(g_rw.createImage)>(dlsym(gtasaHandle, "_Z13RwImageCreateiii"));
     g_rw.allocateImagePixels = reinterpret_cast<decltype(g_rw.allocateImagePixels)>(dlsym(gtasaHandle, "_Z21RwImageAllocatePixelsP7RwImage"));
     g_rw.destroyImage = reinterpret_cast<decltype(g_rw.destroyImage)>(dlsym(gtasaHandle, "_Z14RwImageDestroyP7RwImage"));
@@ -644,9 +753,10 @@ void InstallWorldShaderHook(void* gtasaHandle) {
 
     const bool txdReady = g_rw.TxdScannerReady();
     g_txdScannerReady.store(txdReady, std::memory_order_relaxed);
-    WSH_LOGI("Init: txdScannerReady=%d rwBuilderReady=%d txdPool=%p forEachTex=%p",
+    WSH_LOGI("Init: txdScannerReady=%d rwBuilderReady=%d clumpAtomics=%p geomMaterials=%p",
              txdReady ? 1 : 0, g_rw.RasterBuilderReady() ? 1 : 0,
-             static_cast<void*>(g_rw.txdPoolSlot), reinterpret_cast<void*>(g_rw.forEachTexture));
+             reinterpret_cast<void*>(g_rw.clumpForAllAtomics),
+             reinterpret_cast<void*>(g_rw.geomForAllMaterials));
 
     // Optional emu_TextureSet / emu_glDrawElements hooks when exported.
     void* drawElements = dlsym(gtasaHandle, "_Z17emu_glDrawElementsjijPKv");

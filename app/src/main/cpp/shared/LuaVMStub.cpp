@@ -3830,12 +3830,51 @@ struct DiagPumpTimes {
         }
     }
 };
+std::unordered_map<uint32_t, uint64_t> g_prevStreamedActors;
+
+void PumpActorStreamEvents() {
+    std::vector<std::pair<uint32_t, uint64_t>> currentList;
+    Game::CopyStreamedActors(currentList);
+    std::unordered_map<uint32_t, uint64_t> current;
+    current.reserve(currentList.size());
+    for (const auto& [id, gen] : currentList) {
+        if (id != 0 && gen != 0) current.emplace(id, gen);
+    }
+
+    std::vector<uint32_t> streamedOut;
+    for (const auto& [id, gen] : g_prevStreamedActors) {
+        auto it = current.find(id);
+        if (it == current.end() || it->second != gen) {
+            streamedOut.push_back(id);
+        }
+    }
+    std::vector<uint32_t> streamedIn;
+    for (const auto& [id, gen] : current) {
+        auto it = g_prevStreamedActors.find(id);
+        if (it == g_prevStreamedActors.end() || it->second != gen) {
+            streamedIn.push_back(id);
+        }
+    }
+    g_prevStreamedActors.swap(current);
+
+    for (uint32_t id : streamedOut) {
+        if (ServerWorld::ElementGeneration(id) != 0) {
+            ActiveVmFireElementStream(id, false);
+        }
+    }
+    for (uint32_t id : streamedIn) {
+        if (ServerWorld::ElementGeneration(id) != 0) {
+            ActiveVmFireElementStream(id, true);
+        }
+    }
+}
 }  // namespace
 
 std::string LuaVMStub::pumpDx(bool renderFrame) {
     if (!pImpl_->L) return {};
     DiagPumpTimes diagPump;
     ServerRpc::Pump();       // server RPCs that write Lua-owned state (camera, world, binds, objects)
+    PumpActorStreamEvents(); // fire onClientElementStreamIn / onClientElementStreamOut for vehicles & peds
     WorldRPG::Audio::VoiceRuntime::Pump([L = pImpl_->L](const char* eventName, uint32_t playerId) {
         lua_getglobal(L, "source");
         PushElement(L, playerId);
@@ -4603,6 +4642,7 @@ bool ActiveVmPulseResources() {
     return !wasHooked && g_dx.chatHooked;
 }
 void ActiveVmResetSession() {
+    g_prevStreamedActors.clear();
     WorldRPG::Script::ResourceLoader::Reset();
     WorldRPG::Script::MtaWindowResetSession();
     WorldRPG::Audio::VoiceRuntime::Reset();

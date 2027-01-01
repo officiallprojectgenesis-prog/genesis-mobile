@@ -2872,6 +2872,31 @@ static void DiagTouchWidgets(void* vehicle) {
 
 static std::atomic<bool> g_nearVehicle{false};
 
+static void SuppressNativeTouchWidgets() {
+    if (!WorldRPG::Game::SteeringArrowsEnabled()) return;
+    static void* library = dlopen("libGTASA.so", RTLD_NOLOAD | RTLD_GLOBAL);
+    static auto* widgets = library ? static_cast<unsigned char* const*>(
+        dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
+    static void* playerInfoDraw = library ? dlsym(library, "_ZN17CWidgetPlayerInfo4DrawEv") : nullptr;
+    static void* radarDraw = library ? dlsym(library, "_ZN12CWidgetRadar4DrawEv") : nullptr;
+    if (!widgets) return;
+    for (size_t i = 0; i < 190; ++i) {
+        unsigned char* widget = widgets[i];
+        if (!widget) continue;
+        auto* vtable = *reinterpret_cast<void* const* const*>(widget);
+        if (!vtable) continue;
+        void* draw = vtable[5];
+        if (draw && (draw == playerInfoDraw || draw == radarDraw)) continue;
+        if (i == 160 || i == 161) {
+            // Keep camera-look swipe region enabled for input, but zero draw alpha so nothing renders.
+            widget[0x58] = 0;
+        } else {
+            widget[0x59] = 0;
+            widget[0x58] = 0;
+        }
+    }
+}
+
 // Hides the native GTA SA Mobile buttons when the unified Project Genesis multi-touch overlay is active,
 // and updates g_nearVehicle so our custom CAR button shows only within enter range.
 static void UpdateEnterCarWidgetVisibility(void* vehicle) {
@@ -2879,9 +2904,6 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
     static auto* widgets = library ? static_cast<unsigned char* const*>(
         dlsym(library, "_ZN15CTouchInterface10m_pWidgetsE")) : nullptr;
     static void* enterCarDraw = library ? dlsym(library, "_ZN21CWidgetButtonEnterCar4DrawEv") : nullptr;
-    static void* btnDraw = library ? dlsym(library, "_ZN13CWidgetButton4DrawEv") : nullptr;
-    static void* animBtnDraw = library ? dlsym(library, "_ZN21CWidgetButtonAnimated4DrawEv") : nullptr;
-    static void* hydraBtnDraw = library ? dlsym(library, "_ZN23CWidgetButtonHydraulics4DrawEv") : nullptr;
     if (!widgets || !enterCarDraw) return;
 
     bool shouldShow = (vehicle != nullptr);
@@ -2905,27 +2927,16 @@ static void UpdateEnterCarWidgetVisibility(void* vehicle) {
     }
     g_nearVehicle.store(vehicle == nullptr && shouldShow, std::memory_order_relaxed);
 
-    const bool customUi = WorldRPG::Game::SteeringArrowsEnabled();
+    if (WorldRPG::Game::SteeringArrowsEnabled()) {
+        SuppressNativeTouchWidgets();
+        return;
+    }
     for (size_t i = 0; i < 190; ++i) {
         unsigned char* widget = widgets[i];
         if (!widget) continue;
         auto* vtable = *reinterpret_cast<void* const* const*>(widget);
         if (!vtable) continue;
-        void* draw = vtable[5];
-        if (customUi) {
-            // Hide every native GTA button widget (on-foot and in-vehicle) and the old touch joystick (167)
-            // while Project Genesis's custom multi-touch overlay is active. For 160/161, zero only draw
-            // alpha so invisible camera-swipe handling stays alive if either region owns look input.
-            if (draw == enterCarDraw || draw == btnDraw || draw == animBtnDraw || draw == hydraBtnDraw ||
-                i == 0 || i == 2 || i == 3 || i == 4 || i == 7 || i == 18 || i == 31 || i == 167 || i == 172) {
-                widget[0x59] = 0;
-                widget[0x58] = 0;
-            } else if (i == 160 || i == 161) {
-                widget[0x58] = 0;
-            }
-            continue;
-        }
-        if (draw == enterCarDraw) {
+        if (vtable[5] == enterCarDraw) {
             if (shouldShow) {
                 widget[0x59] = 1;
             } else {
@@ -6539,6 +6550,11 @@ bool IsNativeActorStreamed(uint32_t id) {
     return GameTasks::Run([&] { streamed = ResolveProjectileEntity(id) != nullptr; }) && streamed;
 }
 
+void CopyStreamedActors(std::vector<std::pair<uint32_t, uint64_t>>& out) {
+    std::lock_guard lock(g_remoteMutex);
+    out = g_streamedActors;
+}
+
 bool StartPedKillOnFoot(uint32_t id, uint32_t targetId) {
     if (id == targetId) return false;
     bool accepted = false;
@@ -7591,8 +7607,10 @@ static void RenderNativePlayerNametags() {
 }
 
 static void HudDrawHook() {
+    SuppressNativeTouchWidgets();
     RenderNativePlayerNametags();
     if (g_originalHudDraw) g_originalHudDraw();
+    SuppressNativeTouchWidgets();
 }
 
 // Custom animation override hooks (desktop CMultiplayerSA_CustomAnimations.cpp,
@@ -9336,6 +9354,7 @@ bool ScanTrafficObstacle(uint32_t, bool, float, TrafficObstacleScan&) { return f
 bool IsTrafficPedTaskActive(uint32_t, TrafficPedTask) { return false; }
 bool KillNativePedTask(uint32_t, bool, int, bool) { return false; }
 bool IsNativeActorStreamed(uint32_t) { return false; }
+void CopyStreamedActors(std::vector<std::pair<uint32_t, uint64_t>>& out) { out.clear(); }
 bool HasNativeTrafficCapability(const char*) { return false; }
 bool SetTrafficVehicleVelocity(uint32_t, float, float, float, bool) { return false; }
 bool SetTrafficVehicleRotation(uint32_t, float, float, float) { return false; }

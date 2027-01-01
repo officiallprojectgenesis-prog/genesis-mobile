@@ -26,10 +26,29 @@ struct MatchChain {
 
     // The last pattern that matches decides.
     bool IsAdditiveMatch(const std::string& textureName) const {
-        bool isMatch = false;
-        for (const MatchType& type : list)
-            if (WildcardMatch(type.match.c_str(), textureName.c_str())) isMatch = type.additive;
-        return isMatch;
+        return MatchSpecificity(textureName) > 0;
+    }
+
+    // 0 = no match, 1 = pure wildcard ("*"), 2 = pattern with at least one literal char.
+    int MatchSpecificity(const std::string& textureName) const {
+        int spec = 0;
+        for (const MatchType& type : list) {
+            if (WildcardMatch(type.match.c_str(), textureName.c_str())) {
+                if (!type.additive) {
+                    spec = 0;
+                } else {
+                    bool hasLiteral = false;
+                    for (char c : type.match) {
+                        if (c != '*') {
+                            hasLiteral = true;
+                            break;
+                        }
+                    }
+                    spec = hasLiteral ? 2 : 1;
+                }
+            }
+        }
+        return spec;
     }
 
     void Append(const std::string& match, bool additive) {
@@ -194,17 +213,81 @@ Layers ResolveAnyEntity(const std::string& textureName, int entityType) {
     std::lock_guard<std::mutex> lock(g_mutex);
     const std::string name = Lower(textureName);
     Result result;
+    int bestSpec = 0;
     for (const auto& [key, pair] : g_pairs) {
         if (key.second == 0) continue;
         const ShaderInfo& info = g_shaders.at(key.first);
-        if (!(info.typeMask & entityType) || !pair.chain.IsAdditiveMatch(name)) continue;
+        if (!(info.typeMask & entityType)) continue;
+        const int spec = pair.chain.MatchSpecificity(name);
+        if (spec <= 0) continue;
         if (!info.layered) {
-            if (!result.base.info || OrderLess(*result.base.info, info)) result.base = {&info, pair.appendLayers};
+            const bool better = !result.base.info ||
+                                info.priority > result.base.info->priority ||
+                                (info.priority == result.base.info->priority &&
+                                 (spec > bestSpec || (spec == bestSpec && info.createTime > result.base.info->createTime)));
+            if (better) {
+                result.base = {&info, pair.appendLayers};
+                bestSpec = spec;
+            }
         } else {
             result.layers.push_back({&info, pair.appendLayers});
         }
     }
     return Finalize(result);
+}
+
+std::vector<uint32_t> ResolveBaseCandidates(const std::string& textureName, uint32_t entity,
+                                            int entityType, bool allowAnyEntityFallback) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const std::string name = Lower(textureName);
+    const uint32_t knownEntity = (entity && g_knownEntities.count(entity)) ? entity : 0;
+
+    struct Candidate {
+        int tier;
+        float priority;
+        int specificity;
+        uint32_t createTime;
+        uint32_t shader;
+    };
+    std::vector<Candidate> list;
+    for (const auto& [key, pair] : g_pairs) {
+        int tier = -1;
+        if (knownEntity != 0 && key.second == knownEntity) {
+            tier = 2;
+        } else if (key.second == 0) {
+            if (knownEntity == 0 || pair.appendLayers) tier = 1;
+        } else if (entity == 0 && allowAnyEntityFallback) {
+            tier = 0;
+        }
+        if (tier < 0) continue;
+        const ShaderInfo& info = g_shaders.at(key.first);
+        if (info.layered || !(info.typeMask & entityType)) continue;
+        const int spec = pair.chain.MatchSpecificity(name);
+        if (spec <= 0) continue;
+        list.push_back({tier, info.priority, spec, info.createTime, info.shader});
+    }
+
+    std::sort(list.begin(), list.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.tier != b.tier) return a.tier > b.tier;
+        if (a.priority != b.priority) return a.priority > b.priority;
+        if (a.specificity != b.specificity) return a.specificity > b.specificity;
+        if (a.createTime != b.createTime) return a.createTime > b.createTime;
+        return a.shader > b.shader;
+    });
+
+    std::vector<uint32_t> out;
+    out.reserve(list.size());
+    for (const Candidate& c : list) {
+        if (std::find(out.begin(), out.end(), c.shader) == out.end()) {
+            out.push_back(c.shader);
+        }
+    }
+    return out;
+}
+
+bool HasAnyEntityMatches() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return !g_knownEntities.empty();
 }
 
 bool Active() {

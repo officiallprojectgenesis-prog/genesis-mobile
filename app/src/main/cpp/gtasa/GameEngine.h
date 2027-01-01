@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../shared/entity/PedSpawn.h"
@@ -362,6 +363,7 @@ bool ScanTrafficObstacle(uint32_t id, bool resuming, float originalHeading, Traf
 bool IsTrafficPedTaskActive(uint32_t id, TrafficPedTask task);
 bool KillNativePedTask(uint32_t id, bool primary, int slot, bool gracefully);
 bool IsNativeActorStreamed(uint32_t id);
+void CopyStreamedActors(std::vector<std::pair<uint32_t, uint64_t>>& out);
 bool HasNativeTrafficCapability(const char* name);
 bool SetTrafficVehicleVelocity(uint32_t id, float x, float y, float z, bool angular);
 bool SetTrafficVehicleRotation(uint32_t id, float rx, float ry, float rz);
