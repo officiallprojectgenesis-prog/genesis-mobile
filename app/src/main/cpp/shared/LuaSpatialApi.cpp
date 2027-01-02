@@ -282,7 +282,7 @@ void Collect(bool native) {
     // reuse the native positions and bounds already sampled instead of each stalling 33 ms.
     const auto now = std::chrono::steady_clock::now();
     if (native && lastNativeCollect.time_since_epoch().count() != 0 &&
-        now - lastNativeCollect < std::chrono::milliseconds(30)) {
+        now - lastNativeCollect < std::chrono::milliseconds(80)) {
         native = false;
     }
     std::vector<Spatial::Element> scene;

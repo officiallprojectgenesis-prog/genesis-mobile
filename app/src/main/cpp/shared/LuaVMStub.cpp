@@ -4086,6 +4086,14 @@ std::string LuaVMStub::pumpDx(bool renderFrame) {
         const size_t cut = out.rfind('\n', kMaxDxFrameBytes);
         out.resize(cut == std::string::npos ? 0 : cut + 1);
     }
+    bool allClean = true;
+    for (unsigned char ch : out) {
+        if (ch != '\n' && (ch < 32 || ch == 127)) {
+            allClean = false;
+            break;
+        }
+    }
+    if (allClean) return out;
     std::string clean;
     clean.reserve(out.size());
     for (unsigned char ch : out) {

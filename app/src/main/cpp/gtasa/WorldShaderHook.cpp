@@ -736,10 +736,13 @@ void WalkClumpMaterials(void* clump, ClumpShaderWalkCtx& ctx) {
 
 // Walks resident world RpAtomic / RpClump models in CModelInfo::ms_modelInfoPtrs so map roads, sidewalks,
 // and buildings that streamed in before snowmod/bilboards started also receive RwTextureCreate swaps.
+static uint32_t s_scannedModelRev[20000] = {};
+
 void ScanResidentWorldModels(uint32_t maxModels) {
     if (!g_rw.Ready() || !g_rw.modelInfoPtrs || !g_rw.streamingInfo) return;
     constexpr uint32_t kMinWorldId = 321;
     constexpr uint32_t kMaxWorldId = 20000;
+    const uint32_t curRev = static_cast<uint32_t>(g_lastMatchRevision) + 1u;
     ClumpShaderWalkCtx ctx{0, false, WorldShaders::kWorld | WorldShaders::kObject};
 
     uint32_t id = g_worldModelScanCursor;
@@ -751,7 +754,11 @@ void ScanResidentWorldModels(uint32_t maxModels) {
 
         if ((cur >= 384 && cur <= 397) || (cur >= 400 && cur <= 611)) continue;
         // CStreaming::ms_aInfoForModel stride 0x14, +0x10 == 1 means LOADSTATE_LOADED.
-        if (g_rw.streamingInfo[0x14u * cur + 0x10u] != 1u) continue;
+        if (g_rw.streamingInfo[0x14u * cur + 0x10u] != 1u) {
+            s_scannedModelRev[cur] = 0;
+            continue;
+        }
+        if (g_fastWorldScanPassesRemaining == 0 && s_scannedModelRev[cur] == curRev) continue;
 
         void* info = g_rw.modelInfoPtrs[cur];
         if (!info) continue;
@@ -759,7 +766,10 @@ void ScanResidentWorldModels(uint32_t maxModels) {
         if (!vtbl) continue;
         // Skip CVehicleModelInfo (6) and CPedModelInfo (7), including custom allocated vehicle/ped slots.
         const uint8_t modelType = Field<uint8_t (*)(void*)>(vtbl, 0x28)(info);
-        if (modelType == 6 || modelType == 7) continue;
+        if (modelType == 6 || modelType == 7) {
+            s_scannedModelRev[cur] = curRev;
+            continue;
+        }
 
         void* rwObj = Field<void*>(info, 0x40);
         if (!rwObj) continue;
@@ -770,6 +780,7 @@ void ScanResidentWorldModels(uint32_t maxModels) {
         } else if (rwType == 2) { // rpCLUMP
             WalkClumpMaterials(rwObj, ctx);
         }
+        s_scannedModelRev[cur] = curRev;
     }
     g_worldModelScanCursor = id;
 }

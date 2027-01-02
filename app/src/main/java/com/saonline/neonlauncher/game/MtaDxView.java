@@ -347,18 +347,25 @@ public final class MtaDxView extends View {
         super.onDraw(canvas);
         String commands = frames.take();
         if (commands.isEmpty()) return;
-        String[] lines = commands.split("\n");
-        for (String line : lines) {
-            if (!line.startsWith("V ")) continue;
-            String[] dimensions = line.substring(2).split(" ");
-            if (dimensions.length != 2) continue;
-            try {
-                int width = Integer.parseInt(dimensions[0]), height = Integer.parseInt(dimensions[1]);
-                if (width > 0 && height > 0) {
-                    viewportWidth = width;
-                    viewportHeight = height;
+        int len = commands.length();
+        for (int pos = 0; pos < len; ) {
+            int nl = commands.indexOf('\n', pos);
+            int end = (nl >= 0) ? nl : len;
+            if (end - pos > 2 && commands.charAt(pos) == 'V' && commands.charAt(pos + 1) == ' ') {
+                String line = commands.substring(pos + 2, end);
+                int sp = line.indexOf(' ');
+                if (sp > 0 && line.indexOf(' ', sp + 1) < 0) {
+                    try {
+                        int width = Integer.parseInt(line.substring(0, sp));
+                        int height = Integer.parseInt(line.substring(sp + 1));
+                        if (width > 0 && height > 0) {
+                            viewportWidth = width;
+                            viewportHeight = height;
+                        }
+                    } catch (NumberFormatException ignored) {}
                 }
-            } catch (NumberFormatException ignored) {}
+            }
+            pos = end + 1;
         }
         // Every frame starts in "blend"; a "B" line at the top carries a mode set in an earlier frame.
         setBlendMode(0);
@@ -371,7 +378,12 @@ public final class MtaDxView extends View {
             screen.translate(0f, keyboardPanY());
             if (viewportWidth > 0 && viewportHeight > 0 && getWidth() > 0 && canvasHeight() > 0)
                 screen.scale((float) getWidth() / viewportWidth, (float) canvasHeight() / viewportHeight);
-            for (String line : lines) {
+            for (int pos = 0; pos < len; ) {
+                int nl = commands.indexOf('\n', pos);
+                int end = (nl >= 0) ? nl : len;
+                String line = commands.substring(pos, end);
+                pos = end + 1;
+                if (line.isEmpty()) continue;
                 try {
                     if (line.startsWith("S ")) {
                         if (pushClip(canvas, line.substring(2))) clipDepth++;
