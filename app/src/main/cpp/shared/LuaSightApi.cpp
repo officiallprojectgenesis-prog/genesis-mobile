@@ -273,7 +273,9 @@ int IsLineOfSightClear(lua_State* L) {
         g_losWindowCalls = 0;
         g_losWindowUs = 0;
     }
-    if (g_losWindowCalls >= 2 || g_losWindowUs >= 2000) {
+    const int callCap = isVerticalSky ? 6 : 2;
+    const long long usCap = isVerticalSky ? 4000 : 2000;
+    if (g_losWindowCalls >= callCap || g_losWindowUs >= usCap) {
         ++g_losSuppressed;
         if (g_losLastDiag.time_since_epoch().count() == 0 ||
             (now - g_losLastDiag) >= std::chrono::seconds(5)) {
@@ -282,7 +284,8 @@ int IsLineOfSightClear(lua_State* L) {
                      g_losSuppressed, g_losWindowCalls, static_cast<long long>(g_losWindowUs));
             g_losSuppressed = 0;
         }
-        lua_pushboolean(L, sameKey && entry.result ? 1 : 0);
+        const bool fallback = sameKey ? entry.result : (entry.valid ? entry.result : isVerticalSky);
+        lua_pushboolean(L, fallback ? 1 : 0);
         return 1;
     }
 

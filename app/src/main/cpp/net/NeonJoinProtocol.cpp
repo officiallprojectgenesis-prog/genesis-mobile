@@ -250,8 +250,13 @@ struct NeonJoinClient::Impl {
 
         WorldRPG::VehicleSync::DriverPuresyncIn in;
         in.timeContext = ServerWorld::SyncTimeContext(ServerWorld::LocalPlayer());
-        // CNetAPI.cpp:1625-1629: non-stock models write the parent id.
-        in.model = WorldRPG::Script::ResolveVehicleSyncModel(car.model);
+        // CNetAPI.cpp:1625-1629 & CVehiclePuresyncPacket.cpp:85: the server validates iModelID against its own
+        // pVehicle->GetModel(), which is unaffected by client-only newmodels setElementModel calls.
+        int syncModel = ServerWorld::ServerModelOf(car.vehicleId);
+        if (syncModel < 400 || syncModel > 611) {
+            syncModel = WorldRPG::Script::ResolveVehicleSyncModel(car.model);
+        }
+        in.model = syncModel;
         in.position = {car.x, car.y, car.z};
         in.rotation = {car.rotX, car.rotY, car.rotZ};
         in.velocity = {car.vx, car.vy, car.vz};
@@ -390,7 +395,11 @@ struct NeonJoinClient::Impl {
         in.keys.buttonTriangle = Controls::IsForcedDigitalOn(Controls::Gta::EnterExit);
         in.lookLeft = car.lookLeft;
         in.lookRight = car.lookRight;
-        in.model = car.model;
+        int syncModel = ServerWorld::ServerModelOf(car.vehicleId);
+        if (syncModel < 400 || syncModel > 611) {
+            syncModel = WorldRPG::Script::ResolveVehicleSyncModel(car.model);
+        }
+        in.model = syncModel;
         in.rightStickX = car.rightStickX;
         in.rightStickY = car.rightStickY;
         {

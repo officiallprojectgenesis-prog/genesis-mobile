@@ -554,6 +554,7 @@ bool HandleLuaElementRPC(const uint8_t* body, size_t length, size_t bits) {
                 WorldRPG::ServerWorld::NotePlayerSkin(id, model);
             } else {
                 WorldRPG::ServerWorld::NoteElementModel(id, model);
+                WorldRPG::ServerWorld::NoteServerElementModel(id, model);
             }
             if (vehicleLike && hasVariant) {
                 WorldRPG::Script::VehicleRpcSetVariant(id, variant1, variant2);
@@ -890,7 +891,7 @@ bool HandlePlayerSpawn(const uint8_t* body, size_t length, size_t bits) {
     }
     uint16_t skin = 7;
     const bool haveSkin = reader.Read(skin);
-    if (haveSkin && skin > 312) skin = 7;
+    if (haveSkin && skin > 312 && !WorldRPG::Script::IsCustomPedModel(skin)) skin = 7;
     // Packet_PlayerSpawn (CPacketHandler.cpp 1196-1243): u8 interior, u16 dimension, then SetDimension after Spawn; the
     // local player's spawn also runs SetAllDimensions. Left unchanged when the fields are missing.
     uint8_t spawnInterior = 0;

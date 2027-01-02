@@ -260,6 +260,8 @@ void NoteElementHeading(uint32_t id, float headingRad);
 void NoteElementHealth(uint32_t id, float health);
 void NoteElementInterior(uint32_t id, uint8_t interior);
 void NoteElementModel(uint32_t id, int model);
+void NoteServerElementModel(uint32_t id, int model);
+int ServerModelOf(uint32_t id);
 // Pickup visibility/model updates from PICKUP_HIDESHOW (52) and PICKUP_HIT_CONFIRM (53).
 void NotePickupHideShow(uint32_t id, bool visible, uint16_t model);
 void NotePickupVisible(uint32_t id, bool visible);

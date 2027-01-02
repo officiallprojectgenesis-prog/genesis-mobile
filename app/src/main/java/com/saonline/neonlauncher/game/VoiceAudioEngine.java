@@ -123,26 +123,36 @@ final class VoiceAudioEngine {
                 Log.w(TAG, "VoiceAudioEngine: invalid AudioRecord buffer size for rate " + rate);
                 return false;
             }
-            final int bufBytes = Math.max(minBufBytes, frameSamples * 4);
-            final AudioRecord recorder;
-            try {
-                recorder = new AudioRecord(
-                        MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                        rate,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        bufBytes);
-            } catch (SecurityException | IllegalArgumentException e) {
-                Log.w(TAG, "VoiceAudioEngine: AudioRecord init failed: " + e.getMessage());
+            final int bufBytes = Math.max(minBufBytes, frameSamples * 8);
+            AudioRecord candidate = null;
+            final int[] sources = new int[] {
+                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            };
+            for (int source : sources) {
+                try {
+                    AudioRecord r = new AudioRecord(
+                            source,
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufBytes);
+                    if (r.getState() == AudioRecord.STATE_INITIALIZED) {
+                        candidate = r;
+                        break;
+                    }
+                    r.release();
+                } catch (SecurityException | IllegalArgumentException e) {
+                    Log.w(TAG, "VoiceAudioEngine: AudioRecord init failed (src=" + source + "): " + e.getMessage());
+                }
+            }
+            if (candidate == null) {
                 return false;
             }
-            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                recorder.release();
-                return false;
-            }
+            final AudioRecord recorder = candidate;
             capturing = true;
             activeRecorder = recorder;
-            captureThread = new Thread(() -> runCaptureLoop(recorder, frameSamples), "NeonVoiceCapture");
+            captureThread = new Thread(() -> runCaptureLoop(recorder, frameSamples * 5), "NeonVoiceCapture");
             captureThread.start();
             return true;
         }
@@ -158,8 +168,8 @@ final class VoiceAudioEngine {
         joinQuietly(prevThread);
     }
 
-    private void runCaptureLoop(AudioRecord recorder, int frameSamples) {
-        final short[] buffer = new short[frameSamples];
+    private void runCaptureLoop(AudioRecord recorder, int chunkSamples) {
+        final short[] buffer = new short[Math.max(160, chunkSamples)];
         try {
             recorder.startRecording();
             while (capturing && activeRecorder == recorder) {
@@ -239,12 +249,13 @@ final class VoiceAudioEngine {
         final int minBytes = AudioTrack.getMinBufferSize(
                 rateHz, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBytes <= 0) return null;
-        final int frameBytes = Math.max(320, (rateHz * 20 / 1000) * 2);
-        final int bufBytes = Math.max(minBytes, frameBytes * 4);
+        // 240ms streaming jitter buffer comfortably absorbs 100ms multi-frame desktop MTA packets.
+        final int jitterBytes = Math.max(640, (rateHz * 240 / 1000) * 2);
+        final int bufBytes = Math.max(minBytes, jitterBytes);
         try {
             AudioTrack track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(AudioAttributes.USAGE_GAME)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build())
                     .setAudioFormat(new AudioFormat.Builder()

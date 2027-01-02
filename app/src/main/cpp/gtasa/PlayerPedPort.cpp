@@ -2,6 +2,7 @@
 #include "ControlMask.h"
 #include "GameEngine.h"
 #include "../shared/EngineAssets.h"
+#include "../shared/EngineModelLoader.h"
 #include "../shared/ControlToggles.h"
 #include "../shared/DebugFlags.h"
 #include "../shared/LuaVMStub.h"
@@ -1783,16 +1784,18 @@ bool UnseatRemotePedFromCar(void* ped, void* car) {
 }
 
 unsigned char PassengerGameDoor(int model, unsigned char seatIndex) {
-    // Desktop CClientVehicleManager::ConvertIndexToGameSeat (CClientVehicleManager.cpp 580-645). A model outside 400..611
-    // takes the 0xFF branch of GetMaxPassengerCount, which is the same as a model with no passenger seats.
-    const unsigned char maxPassengers = (model >= 400 && model <= 611) ? kMaxPassengers[model - 400] : 255;
+    // Desktop CClientVehicleManager::ConvertIndexToGameSeat (CClientVehicleManager.cpp 580-645). Resolve custom
+    // engineRequestModel vehicle ids (> 611) to their stock parent model before looking up passenger count.
+    const int stockModel = (model > 611) ? WorldRPG::Script::ResolveVehicleSyncModel(model) : model;
+    const unsigned char maxPassengers =
+        (stockModel >= 400 && stockModel <= 611) ? kMaxPassengers[stockModel - 400] : 255;
     switch (maxPassengers) {
         case 0:
         case 255:
             return seatIndex == 0 ? kDoorFrontLeft : kNoSeat;
         case 1: {
             // Desktop bIsBike: BIKE or QUADBIKE. The bike's passenger sits in a rear door.
-            const bool bike = IsBikeOrQuadBike(model);
+            const bool bike = IsBikeOrQuadBike(stockModel);
             if (seatIndex == 0) return kDoorFrontLeft;
             if (seatIndex == 1) return bike ? kDoorRearRight : kDoorFrontRight;
             if (bike) {

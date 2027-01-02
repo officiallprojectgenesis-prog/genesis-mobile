@@ -4920,7 +4920,7 @@ void AppendPlayerNametags(std::string& frame, int screenW, int screenH) {
 
     uint32_t players[256];
     const int count = ServerWorld::CopyPlayers(players, 256);
-    if (count <= 1) {
+    if (count <= 0) {
         Game::SetPlayerNametags({});
         return;
     }

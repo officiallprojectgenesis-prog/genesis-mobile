@@ -237,7 +237,8 @@ Layers ResolveAnyEntity(const std::string& textureName, int entityType) {
 }
 
 std::vector<uint32_t> ResolveBaseCandidates(const std::string& textureName, uint32_t entity,
-                                            int entityType, bool allowAnyEntityFallback) {
+                                            int entityType, bool allowAnyEntityFallback,
+                                            bool allowPureWildcard) {
     std::lock_guard<std::mutex> lock(g_mutex);
     const std::string name = Lower(textureName);
     const uint32_t knownEntity = (entity && g_knownEntities.count(entity)) ? entity : 0;
@@ -263,7 +264,7 @@ std::vector<uint32_t> ResolveBaseCandidates(const std::string& textureName, uint
         const ShaderInfo& info = g_shaders.at(key.first);
         if (info.layered || !(info.typeMask & entityType)) continue;
         const int spec = pair.chain.MatchSpecificity(name);
-        if (spec <= 0) continue;
+        if (spec <= 0 || (!allowPureWildcard && spec == 1)) continue;
         list.push_back({tier, info.priority, spec, info.createTime, info.shader});
     }
 

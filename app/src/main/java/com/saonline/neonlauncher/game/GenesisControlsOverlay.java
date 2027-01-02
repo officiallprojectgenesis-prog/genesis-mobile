@@ -236,38 +236,40 @@ public final class GenesisControlsOverlay extends View {
         float rightEdge = w - insetRight - dp(24);
         float bottomEdge = h - insetBottom - dp(20);
 
-        // --- In-vehicle cockpit layout (sculpted steering + sports pedal cluster) ---
+        // --- In-vehicle cockpit layout (compact lower cluster well below top-right money HUD) ---
         float steerW = dp(74);
-        float steerH = dp(64);
+        float steerH = dp(62);
         float steerGap = dp(14);
         float steerBottom = bottomEdge - dp(2);
         cSteerLeft.rect.set(leftEdge, steerBottom - steerH, leftEdge + steerW, steerBottom);
         cSteerRight.rect.set(leftEdge + steerW + steerGap, steerBottom - steerH,
                 leftEdge + steerW * 2 + steerGap, steerBottom);
 
-        float gasW = dp(64);
-        float gasH = dp(92);
-        float brakeW = dp(60);
-        float brakeH = dp(70);
-        float pedalGap = dp(14);
+        float gasW = dp(58);
+        float gasH = dp(82);
+        float brakeW = dp(54);
+        float brakeH = dp(62);
+        float pedalGap = dp(12);
         cGas.rect.set(rightEdge - gasW, bottomEdge - gasH, rightEdge, bottomEdge);
         cBrake.rect.set(cGas.rect.left - pedalGap - brakeW, bottomEdge - brakeH,
                 cGas.rect.left - pedalGap, bottomEdge);
 
-        float hbR = dp(25);
-        float hbCy = cGas.rect.top - dp(16) - hbR;
-        setCircleControl(cHandbrake, cGas.rect.centerX(), hbCy, hbR);
+        // Keep Handbrake, Horn, and Exit in the lower band (top >= bottomEdge - 120dp) so they never overlap the HUD money row
+        float hbR = dp(22);
+        float hbCy = cBrake.rect.top - dp(12) - hbR;
+        setCircleControl(cHandbrake, cBrake.rect.centerX(), hbCy, hbR);
 
-        float hornR = dp(23);
-        float hornCy = cGas.rect.top - dp(10) - hornR;
-        setCircleControl(cHorn, cBrake.rect.centerX(), hornCy, hornR);
+        float hornR = dp(21);
+        float hornCx = cBrake.rect.left - dp(14) - hornR;
+        float hornCy = bottomEdge - hornR - dp(6);
+        setCircleControl(cHorn, hornCx, hornCy, hornR);
 
-        float exitW = dp(54);
-        float exitH = dp(44);
-        float exitLeft = cBrake.rect.left - dp(14) - exitW;
-        cExit.rect.set(exitLeft, hornCy - exitH * 0.5f, exitLeft + exitW, hornCy + exitH * 0.5f);
+        float exitW = dp(50);
+        float exitH = dp(40);
+        float exitRight = Math.min(cHandbrake.rect.left - dp(14), hornCx + hornR);
+        cExit.rect.set(exitRight - exitW, hbCy - exitH * 0.5f, exitRight, hbCy + exitH * 0.5f);
 
-        // --- On-foot ergonomic thumb-arc layout (wide unobstructed camera zone) ---
+        // --- On-foot ergonomic thumb-arc layout (wide unobstructed camera zone, zero button overlap) ---
         stickRadius = dp(54);
         knobRadius = dp(22);
         stickCx = leftEdge + stickRadius + dp(8);
@@ -278,30 +280,30 @@ public final class GenesisControlsOverlay extends View {
         }
 
         // Primary Fire / Punch anchor at lower-right
-        float fireR = dp(37);
+        float fireR = dp(36);
         float fireCx = rightEdge - fireR - dp(4);
         float fireCy = bottomEdge - fireR - dp(4);
         setCircleControl(cFire, fireCx, fireCy, fireR);
 
-        // Smooth 84dp thumb arc around primary action
-        float runR = dp(26);
+        // Smooth thumb arc around primary action
+        float runR = dp(25);
         setCircleControl(cRun, fireCx - dp(84), bottomEdge - runR - dp(6), runR);
 
-        float jumpR = dp(26);
-        setCircleControl(cJump, fireCx - dp(60), fireCy - dp(62), jumpR);
+        float jumpR = dp(25);
+        setCircleControl(cJump, fireCx - dp(58), fireCy - dp(64), jumpR);
 
-        float aimR = dp(24);
+        float aimR = dp(23);
         setCircleControl(cAim, fireCx - dp(2), fireCy - dp(84), aimR);
 
         float duckR = dp(22);
         setCircleControl(cDuck, cRun.cx - dp(62), bottomEdge - duckR - dp(6), duckR);
 
-        // Prominent vehicle-entry pill positioned ergonomically left of Jump / above Run-Duck
-        float carW = dp(68);
-        float carH = dp(48);
-        float carLeft = cRun.cx - dp(54);
-        float carTop = cJump.cy - carH * 0.5f + dp(4);
-        cCar.rect.set(carLeft, carTop, carLeft + carW, carTop + carH);
+        // Prominent vehicle-entry pill placed cleanly left of Jump and above Duck/Run (18dp+ gap)
+        float carW = dp(64);
+        float carH = dp(44);
+        float carRight = cJump.rect.left - dp(18);
+        float carBottom = Math.min(cRun.rect.top, cDuck.rect.top) - dp(14);
+        cCar.rect.set(carRight - carW, carBottom - carH, carRight, carBottom);
     }
 
     /**

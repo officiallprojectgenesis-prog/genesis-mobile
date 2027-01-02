@@ -405,9 +405,13 @@ public final class MtaDxView extends View {
     }
 
     private static final Object FLUSH_LOCK = new Object();
-    private static final Paint FLUSH_FILL = new Paint();
+    private static final Paint FLUSH_FILL = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint FLUSH_STROKE = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Path FLUSH_PATH = new Path();
     private static final TextPaint FLUSH_TEXT = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     static {
+        FLUSH_FILL.setStyle(Paint.Style.FILL);
+        FLUSH_STROKE.setStyle(Paint.Style.STROKE);
         FLUSH_TEXT.setTypeface(Typeface.DEFAULT_BOLD);
         FLUSH_TEXT.setLinearText(true);
         FLUSH_TEXT.setSubpixelText(true);
@@ -427,6 +431,9 @@ public final class MtaDxView extends View {
         boolean flushed = false;
         synchronized (FLUSH_LOCK) {
             FLUSH_FILL.setXfermode(null);
+            FLUSH_FILL.setShader(null);
+            FLUSH_STROKE.setXfermode(null);
+            FLUSH_STROKE.setShader(null);
             FLUSH_TEXT.setXfermode(null);
             FLUSH_TEXT.setTypeface(Typeface.DEFAULT_BOLD);
             float baseText = 15f;
@@ -489,6 +496,7 @@ public final class MtaDxView extends View {
                             int mode = (int) l(line.substring(2).trim());
                             PorterDuffXfermode xfer = mode == 3 ? XFER_OVERWRITE : null;
                             FLUSH_FILL.setXfermode(xfer);
+                            FLUSH_STROKE.setXfermode(xfer);
                             FLUSH_TEXT.setXfermode(xfer);
                         } else if (inTarget && targetCanvas != null) {
                             if (line.startsWith("S ")) {
@@ -507,6 +515,7 @@ public final class MtaDxView extends View {
                                 String[] p = line.substring(2).split(" ");
                                 if (p.length >= 5) {
                                     float x = f(p[0]), y = f(p[1]), w = f(p[2]), h = f(p[3]);
+                                    FLUSH_FILL.setShader(null);
                                     FLUSH_FILL.setColor((int) l(p[4]));
                                     float left = (float) Math.floor(x - 0.5f);
                                     float top = (float) Math.floor(y - 0.5f);
@@ -514,6 +523,16 @@ public final class MtaDxView extends View {
                                     float bottom = Math.max(top + 1f, Math.round(y + h));
                                     targetCanvas.drawRect(left, top, right, bottom, FLUSH_FILL);
                                 }
+                            } else if (line.startsWith("L ")) {
+                                String[] p = line.substring(2).split(" ");
+                                if (p.length >= 6) {
+                                    FLUSH_STROKE.setShader(null);
+                                    FLUSH_STROKE.setColor((int) l(p[4]));
+                                    FLUSH_STROKE.setStrokeWidth(Math.max(1f, f(p[5])));
+                                    targetCanvas.drawLine(f(p[0]), f(p[1]), f(p[2]), f(p[3]), FLUSH_STROKE);
+                                }
+                            } else if (line.startsWith("P ")) {
+                                flushPrimitive(targetCanvas, line.substring(2));
                             } else if (line.startsWith("X ")) {
                                 String[] p = line.substring(2).split(" ", 18);
                                 if (p.length == 18) {
@@ -571,10 +590,113 @@ public final class MtaDxView extends View {
                     clipDepth--;
                 }
                 FLUSH_FILL.setXfermode(null);
+                FLUSH_FILL.setShader(null);
+                FLUSH_STROKE.setXfermode(null);
+                FLUSH_STROKE.setShader(null);
                 FLUSH_TEXT.setXfermode(null);
             }
         }
         return flushed;
+    }
+
+    private static void flushPrimitive(Canvas canvas, String body) {
+        String[] p = body.split(" ");
+        if (p.length < 2) return;
+        int type = (int) l(p[0]);
+        int count = (int) l(p[1]);
+        if (count < 1 || count > 4096 || p.length < 2 + count * 3) return;
+        float[] xy = new float[count * 2];
+        int[] colors = new int[count];
+        boolean uniformColor = true;
+        for (int i = 0; i < count; i++) {
+            xy[i * 2] = f(p[2 + i * 3]);
+            xy[i * 2 + 1] = f(p[3 + i * 3]);
+            colors[i] = (int) l(p[4 + i * 3]);
+            if (i > 0 && colors[i] != colors[0]) uniformColor = false;
+        }
+        if (type == 1) {
+            FLUSH_STROKE.setShader(null);
+            FLUSH_STROKE.setStrokeWidth(1f);
+            for (int i = 0; i < count; i++) {
+                FLUSH_STROKE.setColor(colors[i]);
+                canvas.drawPoint(xy[i * 2], xy[i * 2 + 1], FLUSH_STROKE);
+            }
+            return;
+        }
+        if (type == 2 || type == 3) {
+            FLUSH_STROKE.setStrokeWidth(1f);
+            int step = type == 2 ? 2 : 1;
+            for (int i = 0; i + 1 < count; i += step) {
+                FLUSH_STROKE.setColor(colors[i]);
+                FLUSH_STROKE.setShader(null);
+                if (colors[i] != colors[i + 1] && (xy[i * 2] != xy[i * 2 + 2] || xy[i * 2 + 1] != xy[i * 2 + 3])) {
+                    FLUSH_STROKE.setShader(new android.graphics.LinearGradient(
+                            xy[i * 2], xy[i * 2 + 1], xy[i * 2 + 2], xy[i * 2 + 3],
+                            colors[i], colors[i + 1], android.graphics.Shader.TileMode.CLAMP));
+                    FLUSH_STROKE.setColor(Color.WHITE);
+                }
+                canvas.drawLine(xy[i * 2], xy[i * 2 + 1], xy[i * 2 + 2], xy[i * 2 + 3], FLUSH_STROKE);
+            }
+            FLUSH_STROKE.setShader(null);
+            return;
+        }
+        if (type < 4 || type > 6 || count < 3) return;
+        FLUSH_FILL.setShader(null);
+        // Fast seamless polygon fill for uniform-color fans (such as dxDrawCircle in winter.lua).
+        if (type == 6 && uniformColor) {
+            FLUSH_PATH.rewind();
+            FLUSH_PATH.moveTo(xy[0], xy[1]);
+            for (int i = 1; i < count; i++) {
+                FLUSH_PATH.lineTo(xy[i * 2], xy[i * 2 + 1]);
+            }
+            FLUSH_PATH.close();
+            FLUSH_FILL.setColor(colors[0]);
+            canvas.drawPath(FLUSH_PATH, FLUSH_FILL);
+            return;
+        }
+        // Radial gradient fan (dxDrawCircle with distinct center and edge colors).
+        if (type == 6 && count >= 4) {
+            boolean outerUniform = true;
+            float maxR2 = 0f;
+            for (int i = 1; i < count; i++) {
+                if (colors[i] != colors[1]) outerUniform = false;
+                float dx = xy[i * 2] - xy[0], dy = xy[i * 2 + 1] - xy[1];
+                float r2 = dx * dx + dy * dy;
+                if (r2 > maxR2) maxR2 = r2;
+            }
+            float radius = (float) Math.sqrt(maxR2);
+            if (outerUniform && radius > 0.25f) {
+                FLUSH_PATH.rewind();
+                FLUSH_PATH.moveTo(xy[0], xy[1]);
+                for (int i = 1; i < count; i++) {
+                    FLUSH_PATH.lineTo(xy[i * 2], xy[i * 2 + 1]);
+                }
+                FLUSH_PATH.close();
+                FLUSH_FILL.setColor(Color.WHITE);
+                FLUSH_FILL.setShader(new android.graphics.RadialGradient(
+                        xy[0], xy[1], radius, colors[0], colors[1], android.graphics.Shader.TileMode.CLAMP));
+                canvas.drawPath(FLUSH_PATH, FLUSH_FILL);
+                FLUSH_FILL.setShader(null);
+                return;
+            }
+        }
+        int step = type == 4 ? 3 : 1;
+        for (int i = 0; i + 2 < count; i += step) {
+            int a = type == 6 ? 0 : i;
+            int b = i + 1, c = i + 2;
+            FLUSH_PATH.rewind();
+            FLUSH_PATH.moveTo(xy[a * 2], xy[a * 2 + 1]);
+            FLUSH_PATH.lineTo(xy[b * 2], xy[b * 2 + 1]);
+            FLUSH_PATH.lineTo(xy[c * 2], xy[c * 2 + 1]);
+            FLUSH_PATH.close();
+            int ca = colors[a], cb = colors[b], cc = colors[c];
+            int avgA = (((ca >>> 24) + (cb >>> 24) + (cc >>> 24)) / 3) & 0xFF;
+            int avgR = ((((ca >> 16) & 0xFF) + ((cb >> 16) & 0xFF) + ((cc >> 16) & 0xFF)) / 3) & 0xFF;
+            int avgG = ((((ca >> 8) & 0xFF) + ((cb >> 8) & 0xFF) + ((cc >> 8) & 0xFF)) / 3) & 0xFF;
+            int avgB = (((ca & 0xFF) + (cb & 0xFF) + (cc & 0xFF)) / 3) & 0xFF;
+            FLUSH_FILL.setColor((avgA << 24) | (avgR << 16) | (avgG << 8) | avgB);
+            canvas.drawPath(FLUSH_PATH, FLUSH_FILL);
+        }
     }
 
     private boolean pushClip(Canvas canvas, String body) {

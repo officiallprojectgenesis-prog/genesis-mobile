@@ -130,7 +130,7 @@ void FlushOutgoingPackets(const std::deque<OutgoingPacket>& outgoing) {
         WorldRPG::Net::BitStreamWriter packet;
         packet.Write(pkt.gamePacketId);
         if (!pkt.body.empty()) packet.WriteBytes(pkt.body.data(), pkt.body.size());
-        WorldRPG::Net::SendGamePacket(packet, false);
+        WorldRPG::Net::SendGamePacket(packet, pkt.gamePacketId == kPacketVoiceEnd);
     }
 }
 
@@ -275,17 +275,26 @@ void OnMicPcm(const int16_t* samples, size_t sampleCount) {
         localId = WorldRPG::ServerWorld::LocalPlayer();
     }
 
-    for (const auto& frame : encodedFrames) {
-        // CVoiceRecorder.cpp:301: feed local voice instance so onClientPlayerVoiceStart triggers for local player.
+    std::vector<uint8_t> packed;
+    auto flushPacked = [&]() {
+        if (packed.empty()) return;
         if (localId != 0 && localId != 0xFFFFFFFFu) {
-            OnVoicePacket(localId, frame.data(), frame.size());
+            OnVoicePacket(localId, packed.data(), packed.size());
         }
         // CVoiceRecorder.cpp:310-314: [uint16_t audioBufferLength][audioBuffer[length]].
         WorldRPG::Net::BitStreamWriter body;
-        body.Write(static_cast<uint16_t>(frame.size()));
-        body.WriteBytes(frame.data(), frame.size());
+        body.Write(static_cast<uint16_t>(packed.size()));
+        body.WriteBytes(packed.data(), packed.size());
         SendVoicePacketRaw(kPacketVoiceData, body.GetData(), body.GetByteLength());
+        packed.clear();
+    };
+    for (const auto& frame : encodedFrames) {
+        if (!packed.empty() && packed.size() + frame.size() > kMaxVoiceBufferLength) {
+            flushPacked();
+        }
+        packed.insert(packed.end(), frame.begin(), frame.end());
     }
+    flushPacked();
 }
 
 bool SetPlayerVolume(uint32_t playerId, float volume) {

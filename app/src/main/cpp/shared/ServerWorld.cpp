@@ -114,6 +114,8 @@ void FireDataChanges(const std::vector<ElementDataChange>& changes) {
 std::unordered_map<uint32_t, std::string> g_nicks;
 // Remote player ping (ms) from PLAYER_PURESYNC / VEHICLE_PURESYNC / LIGHTSYNC.
 std::unordered_map<uint32_t, uint16_t> g_playerPings;
+// Server-authoritative model IDs (ENTITY_ADD and Rpc::SetElementModel), unaffected by client-only setElementModel.
+std::unordered_map<uint32_t, int> g_serverModels;
 // Radar blip handles of a session that ended (ResetSession). CRadar is only touched on the game thread, so Tick
 // clears them. Guarded by g_lock.
 std::vector<int> g_staleBlips;
@@ -390,6 +392,7 @@ void ResetSession() {
         g_data.clear();
         g_nicks.clear();
         g_playerPings.clear();
+        g_serverModels.clear();
         g_resourceRoot = 0;
         g_preferExtendedEntityHeader = false;
     }
@@ -1566,7 +1569,10 @@ void OnEntityAdd(const uint8_t* body, size_t length, size_t bits) {
         visual.interior = common.interior;
         visual.syncTimeContext = common.syncTimeContext;
         visual.dimension = static_cast<uint16_t>(common.dimension);
-        if (common.type != kTypePlayer) Remember(common.id, visual);
+        if (common.type != kTypePlayer) {
+            Remember(common.id, visual);
+            if (visual.model > 0) g_serverModels[common.id] = visual.model;
+        }
         if (visual.vehicle) vehicleHydrates.push_back({common.id, visual.vehicle, visual.vehicleFrozen, visual.vehicleEngineOn});
         if (common.type == kTypeObject || common.type == 3) {
             ObjectApply apply;
@@ -1669,6 +1675,7 @@ void OnEntityRemove(const uint8_t* body, size_t length, size_t bits) {
             g_data.erase(id);
             g_nicks.erase(id);
             g_playerPings.erase(id);
+            g_serverModels.erase(id);
             ForgetElementReferences(id);
         }
         // Deleting a CClientPed takes it out of CPedSync (CClientPed::~CClientPed, CClientPed.cpp 926). Without this a reused
@@ -1766,6 +1773,19 @@ void NoteElementModel(uint32_t id, int model) {
     std::lock_guard<std::mutex> lock(g_lock);
     auto found = g_visuals.find(id);
     if (found != g_visuals.end() && model >= 0) found->second.model = model;
+}
+
+void NoteServerElementModel(uint32_t id, int model) {
+    if (id == 0 || id == 0xFFFFFFFFu || model <= 0) return;
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_serverModels[id] = model;
+}
+
+int ServerModelOf(uint32_t id) {
+    if (id == 0 || id == 0xFFFFFFFFu) return 0;
+    std::lock_guard<std::mutex> lock(g_lock);
+    auto it = g_serverModels.find(id);
+    return it == g_serverModels.end() ? 0 : it->second;
 }
 
 void NotePickupHideShow(uint32_t id, bool visible, uint16_t model) {
@@ -2214,15 +2234,17 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
             g_visuals[id].heading = heading;
             if (id != g_local) onFootPoses.push_back({id, x, y, z, heading});
         }
-        uint32_t dimension = 0, alpha = 0;
+        uint32_t dimension = 0, alphaRaw = 0;
         uint8_t style = 0, interior = 0;
         if (!ReadCompressed(reader, 2, dimension) || !reader.Read(style)) { DIAG("PLAYER_LIST id=%u stop at dimension/style bit=%zu", id, reader.GetReadOffsetBits()); break; }
         // CClientPlayer::SetDimension (Packet_PlayerList). The local player's entry sets the streamer dimension.
         g_visuals[id].dimension = static_cast<uint16_t>(dimension);
         if (id == g_local) g_localDimension = static_cast<uint16_t>(dimension);
-        if (!ReadCompressed(reader, 1, alpha) || !reader.Read(interior)) { DIAG("PLAYER_LIST id=%u stop at alpha/interior bit=%zu", id, reader.GetReadOffsetBits()); break; }
+        if (!ReadCompressed(reader, 1, alphaRaw) || !reader.Read(interior)) { DIAG("PLAYER_LIST id=%u stop at alpha/interior bit=%zu", id, reader.GetReadOffsetBits()); break; }
+        // SEntityAlphaSync encodes 255 - ucAlpha compressed on the wire (0 -> opaque 255).
+        const uint8_t alpha = static_cast<uint8_t>(255u - (alphaRaw & 0xFFu));
         g_visuals[id].interior = interior;
-        g_visuals[id].a = static_cast<int>(alpha & 0xFFu);
+        g_visuals[id].a = static_cast<int>(alpha);
         if (id == g_local) g_localInterior = interior;
         // Flags byte (mobile MSB-first layout used by this reader): bit7 dead, bit6 spawned,
         // bit5 inVehicle, bit4 jetpack, bit3 nametag showing, bit2 nametag color, bit1 headless, bit0 frozen.
@@ -2266,7 +2288,7 @@ void OnPlayerList(const uint8_t* body, size_t length, size_t bits) {
         PlayerListApply apply;
         apply.id = id;
         apply.team = teamId;
-        apply.alpha = static_cast<uint8_t>(alpha & 0xFFu);
+        apply.alpha = alpha;
         apply.style = style;
         apply.moveAnim = moveAnim;
         apply.hasJetpack = hasJetpack;

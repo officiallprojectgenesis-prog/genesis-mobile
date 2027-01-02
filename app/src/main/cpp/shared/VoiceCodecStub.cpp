@@ -52,6 +52,7 @@ struct VoiceCodecStub::Impl {
     void* speexEncoder = nullptr;
     void* speexDecoder = nullptr;
     int frameSamples = 0;
+    int speexFrameBytes = 0;
     uint64_t encodedFrames = 0;
     bool ready = false;
     void Release() {
@@ -87,6 +88,15 @@ bool VoiceCodecStub::initialize(const VoiceConfig& config) {
             speex_encoder_ctl(next->speexEncoder, SPEEX_GET_FRAME_SIZE, &frame) != 0 || frame != next->frameSamples)
             return false;
         if (bitrate && speex_encoder_ctl(next->speexEncoder, SPEEX_SET_BITRATE, &bitrate) != 0) return false;
+        // Measure byte-aligned CBR Speex frame size (matching desktop CClientPlayerVoice::Init).
+        std::vector<int16_t> probePcm(static_cast<size_t>(next->frameSamples), 0);
+        char probeOut[512];
+        Bits probeBits;
+        if (speex_encode_int(next->speexEncoder, probePcm.data(), &probeBits.value) >= 0) {
+            const int written = speex_bits_write(&probeBits.value, probeOut, sizeof(probeOut));
+            if (written > 0) next->speexFrameBytes = written;
+        }
+        speex_encoder_ctl(next->speexEncoder, SPEEX_RESET_STATE, nullptr);
     } else {
         int error = 0;
         next->opusEncoder = opus_encoder_create(config.sampleRate, config.channels, OPUS_APPLICATION_VOIP, &error);
@@ -133,15 +143,43 @@ std::vector<int16_t> VoiceCodecStub::decode(const uint8_t* data, size_t length) 
     auto& p = *pImpl_;
     const size_t limit = p.config.codec == VoiceCodec::Speex ? 2048 : 4000;
     if (!p.ready || !data || !length || length > limit) return {};
-    const int capacity = p.config.codec == VoiceCodec::Speex ? p.frameSamples : static_cast<int>(p.config.sampleRate * 120 / 1000);
-    std::vector<int16_t> output(static_cast<size_t>(capacity) * p.config.channels);
+    std::vector<int16_t> output;
     int frames = 0;
     if (p.config.codec == VoiceCodec::Speex) {
-        Bits bits;
-        speex_bits_read_from(&bits.value, reinterpret_cast<const char*>(data), static_cast<int>(length));
-        if (speex_decode_int(p.speexDecoder, &bits.value, output.data()) < 0 || speex_bits_remaining(&bits.value) < 0) return {};
-        frames = p.frameSamples;
+        const size_t frameSamples = static_cast<size_t>(p.frameSamples) * p.config.channels;
+        if (p.speexFrameBytes > 0 && length >= static_cast<size_t>(p.speexFrameBytes) &&
+            (length % static_cast<size_t>(p.speexFrameBytes)) == 0) {
+            // Desktop MTA CVoiceRecorder packs N byte-aligned 20ms Speex frames per 100ms packet.
+            const size_t frameBytes = static_cast<size_t>(p.speexFrameBytes);
+            const size_t frameCount = length / frameBytes;
+            output.resize(frameCount * frameSamples);
+            for (size_t i = 0; i < frameCount; ++i) {
+                Bits bits;
+                speex_bits_read_from(&bits.value,
+                                     reinterpret_cast<const char*>(data + i * frameBytes),
+                                     static_cast<int>(frameBytes));
+                if (speex_decode_int(p.speexDecoder, &bits.value, output.data() + i * frameSamples) < 0) {
+                    break;
+                }
+                frames += p.frameSamples;
+            }
+        } else {
+            Bits bits;
+            speex_bits_read_from(&bits.value, reinterpret_cast<const char*>(data), static_cast<int>(length));
+            std::vector<int16_t> chunk(frameSamples);
+            while (speex_bits_remaining(&bits.value) >= 10 && output.size() < 48000) {
+                if (speex_decode_int(p.speexDecoder, &bits.value, chunk.data()) != 0 ||
+                    speex_bits_remaining(&bits.value) < 0) {
+                    break;
+                }
+                output.insert(output.end(), chunk.begin(), chunk.end());
+                frames += p.frameSamples;
+            }
+        }
+        if (frames <= 0) return {};
     } else {
+        const int capacity = static_cast<int>(p.config.sampleRate * 120 / 1000);
+        output.resize(static_cast<size_t>(capacity) * p.config.channels);
         frames = opus_decode(p.opusDecoder, data, static_cast<opus_int32>(length), output.data(), capacity, 0);
         if (frames <= 0) return {};
     }

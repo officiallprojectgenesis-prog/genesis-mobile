@@ -55,6 +55,8 @@ using DrawElementsFn = void (*)(unsigned mode, int count, unsigned type, const v
 
 struct RwApi {
     void** txdPoolSlot = nullptr;
+    void** modelInfoPtrs = nullptr;
+    const uint8_t* streamingInfo = nullptr;
     RwTexDictForAllFn forEachTexture = nullptr;
     RpClumpForAllAtomicsFn clumpForAllAtomics = nullptr;
     RpGeomForAllMaterialsFn geomForAllMaterials = nullptr;
@@ -131,6 +133,8 @@ uint64_t g_lastMatchRevision = 0;
 std::chrono::steady_clock::time_point g_lastScanTime{};
 std::atomic<int> g_loggedPatchedCount{0};
 bool g_loggedScannerActive = false;
+uint32_t g_worldModelScanCursor = 321;
+int g_fastWorldScanPassesRemaining = 0;
 
 template <typename T>
 T& Field(void* base, size_t offset) {
@@ -244,6 +248,9 @@ bool SelectShaderImage(uint32_t shaderId, DxShader::WorldShaderSnapshot& snap,
     outImage = nullptr;
     if (!shaderId) return false;
     if (!DxShader::CopyWorldSnapshot(shaderId, snap) || !snap.effect) return false;
+    // Shaders that sample the mesh's own base texture ("0,Texture") blend an auxiliary snow/dirt/envmap
+    // texture over the original surface; never overwrite RpMaterial->texture with that auxiliary image.
+    if (!snap.effect->objectSamplers.empty()) return false;
     if (snap.textures.empty()) return false;
 
     if (!snap.effect->samplers.empty()) {
@@ -533,6 +540,7 @@ void HookDrawElements(unsigned mode, int count, unsigned type, const void* indic
 struct ClumpShaderWalkCtx {
     uint32_t vehicleId = 0;
     bool prepareOnly = false;
+    int entityType = WorldShaders::kVehicle;
 };
 
 bool IsOwnedRwTexture(void* tex) {
@@ -602,10 +610,37 @@ void* GeomMaterialWalkCb(void* material, void* user) {
     }
 
     auto it = g_materialOrigTex.find(material);
+    if (it != g_materialOrigTex.end()) {
+        if (curTex != it->second.origTex && !IsOwnedRwTexture(curTex)) {
+            // RpMaterial address was recycled after unload/reload with a fresh stock RwTexture*.
+            g_activeOverriddenMaterials.erase(material);
+            g_materialOrigTex.erase(it);
+            it = g_materialOrigTex.end();
+        }
+    }
+
     if (it == g_materialOrigTex.end()) {
         if (IsOwnedRwTexture(curTex)) return material;
         std::string texName;
         if (!ExtractValidRwTextureName(curTex, texName)) {
+            return material;
+        }
+        if (ctx->entityType != WorldShaders::kVehicle && ctx->vehicleId == 0) {
+            WorldShaderRuntime::RecordVisibleTexture(texName);
+            const uint32_t shaderId = PickBestTextureShader(texName, 0, ctx->entityType, false);
+            if (shaderId == 0) return material;
+            if (void* replacement = GetOrCreateReplacementRwTexture(shaderId, curTex, texName)) {
+                // Pin stock RwTexture refCount so it stays valid while detached from RpMaterial->texture.
+                ++Field<int>(curTex, 0x64);
+                g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, texName});
+                Field<void*>(material, kRpMaterialTextureOff) = replacement;
+                g_activeOverriddenMaterials.insert(material);
+                const int patched = g_loggedPatchedCount.fetch_add(1, std::memory_order_relaxed);
+                if (patched < 16) {
+                    WSH_LOGI("WorldModel replaced '%s' -> shader=%u rwTex=%p",
+                             texName.c_str(), shaderId, replacement);
+                }
+            }
             return material;
         }
         it = g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(texName)}).first;
@@ -614,19 +649,21 @@ void* GeomMaterialWalkCb(void* material, void* user) {
     void* const origTex = it->second.origTex;
     const std::string& origName = it->second.origName;
     const uint32_t shaderId = (ctx->vehicleId != 0)
-        ? PickBestTextureShader(origName, ctx->vehicleId, WorldShaders::kVehicle, false)
-        : PickBestTextureShader(origName, 0, WorldShaders::kVehicle, false);
+        ? PickBestTextureShader(origName, ctx->vehicleId, ctx->entityType, false)
+        : PickBestTextureShader(origName, 0, ctx->entityType, false);
 
     if (shaderId != 0) {
         if (void* replacement = GetOrCreateReplacementRwTexture(shaderId, origTex, origName)) {
             if (curTex != replacement) {
                 Field<void*>(material, kRpMaterialTextureOff) = replacement;
                 g_activeOverriddenMaterials.insert(material);
-                static int vehSwapLog = 0;
-                if (vehSwapLog < 24) {
-                    ++vehSwapLog;
-                    WSH_LOGI("VehicleClump entity=%u replaced '%s' -> shader=%u rwTex=%p",
-                             ctx->vehicleId, origName.c_str(), shaderId, replacement);
+                if (ctx->entityType == WorldShaders::kVehicle) {
+                    static int vehSwapLog = 0;
+                    if (vehSwapLog < 24) {
+                        ++vehSwapLog;
+                        WSH_LOGI("VehicleClump entity=%u replaced '%s' -> shader=%u rwTex=%p",
+                                 ctx->vehicleId, origName.c_str(), shaderId, replacement);
+                    }
                 }
             }
             return material;
@@ -690,19 +727,59 @@ void WalkClumpMaterials(void* clump, ClumpShaderWalkCtx& ctx) {
     }
 }
 
+// Walks resident world RpAtomic / RpClump models in CModelInfo::ms_modelInfoPtrs so map roads, sidewalks,
+// and buildings that streamed in before snowmod/bilboards started also receive RwTextureCreate swaps.
+void ScanResidentWorldModels(uint32_t maxModels) {
+    if (!g_rw.Ready() || !g_rw.modelInfoPtrs || !g_rw.streamingInfo) return;
+    constexpr uint32_t kMinWorldId = 321;
+    constexpr uint32_t kMaxWorldId = 20000;
+    ClumpShaderWalkCtx ctx{0, false, WorldShaders::kWorld | WorldShaders::kObject};
+
+    uint32_t id = g_worldModelScanCursor;
+    if (id < kMinWorldId || id >= kMaxWorldId) id = kMinWorldId;
+
+    for (uint32_t step = 0; step < maxModels; ++step) {
+        const uint32_t cur = id++;
+        if (id >= kMaxWorldId) id = kMinWorldId;
+
+        if ((cur >= 384 && cur <= 397) || (cur >= 400 && cur <= 611)) continue;
+        // CStreaming::ms_aInfoForModel stride 0x14, +0x10 == 1 means LOADSTATE_LOADED.
+        if (g_rw.streamingInfo[0x14u * cur + 0x10u] != 1u) continue;
+
+        void* info = g_rw.modelInfoPtrs[cur];
+        if (!info) continue;
+        void* vtbl = *static_cast<void**>(info);
+        if (!vtbl) continue;
+        // Skip CVehicleModelInfo (6) and CPedModelInfo (7), including custom allocated vehicle/ped slots.
+        const uint8_t modelType = Field<uint8_t (*)(void*)>(vtbl, 0x28)(info);
+        if (modelType == 6 || modelType == 7) continue;
+
+        void* rwObj = Field<void*>(info, 0x40);
+        if (!rwObj) continue;
+        const uint8_t rwType = Field<uint8_t>(rwObj, 0x00);
+        if (rwType == 1) { // rpATOMIC
+            void* geom = Field<void*>(rwObj, kRpAtomicGeometryOff);
+            if (geom) WalkGeometryMaterials(geom, &ctx);
+        } else if (rwType == 2) { // rpCLUMP
+            WalkClumpMaterials(rwObj, ctx);
+        }
+    }
+    g_worldModelScanCursor = id;
+}
+
 }  // namespace
 
 void PrepareVehicleClumpShaders(void* clump) {
     if (!clump || !g_rw.Ready()) return;
     if (!WorldShaders::HasAnyEntityMatches() && g_activeOverriddenMaterials.empty()) return;
-    ClumpShaderWalkCtx ctx{0, true};
+    ClumpShaderWalkCtx ctx{0, true, WorldShaders::kVehicle};
     WalkClumpMaterials(clump, ctx);
 }
 
 void ApplyVehicleClumpShaders(void* clump, uint32_t vehicleId) {
     if (!clump || !g_rw.Ready()) return;
     if (!WorldShaders::HasAnyEntityMatches() && g_activeOverriddenMaterials.empty()) return;
-    ClumpShaderWalkCtx ctx{vehicleId, false};
+    ClumpShaderWalkCtx ctx{vehicleId, false, WorldShaders::kVehicle};
     WalkClumpMaterials(clump, ctx);
 }
 
@@ -765,6 +842,16 @@ void TickWorldShaderReplacements() {
     const auto now = std::chrono::steady_clock::now();
     const uint64_t rev = WorldShaders::Revision();
     const bool revChanged = (rev != g_lastMatchRevision);
+    if (revChanged) {
+        g_worldModelScanCursor = 321;
+        g_fastWorldScanPassesRemaining = 5;
+    }
+
+    if (g_fastWorldScanPassesRemaining > 0) {
+        --g_fastWorldScanPassesRemaining;
+        ScanResidentWorldModels(4000);
+    }
+
     const bool intervalElapsed =
         g_lastScanTime.time_since_epoch().count() == 0 ||
         std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 500;
@@ -777,10 +864,14 @@ void TickWorldShaderReplacements() {
     DxShader::RefreshDynamicWorldTextures();
     // Update our own RwTextureCreate-backed textures when a shader receives or updates its image.
     RefreshOwnedRwTextureRasters();
+    // Background slice for resident world models whose textures were loaded prior to shader registration.
+    if (g_fastWorldScanPassesRemaining == 0) {
+        ScanResidentWorldModels(3500);
+    }
 
     if (!g_loggedScannerActive) {
         g_loggedScannerActive = true;
-        WSH_LOGI("RwTextureRead override active (safe RwTextureCreate path)");
+        WSH_LOGI("RwTextureRead + WorldModel material override active (safe RwTextureCreate path)");
     }
 
     size_t captured = 0;
@@ -818,6 +909,8 @@ void InstallWorldShaderHook(void* gtasaHandle) {
 
     // Verified RenderWare symbols present in libGTASA.so 2.10 arm64 (EngineModelLoader.cpp / RenderGuard.cpp).
     g_rw.txdPoolSlot = static_cast<void**>(dlsym(gtasaHandle, "_ZN9CTxdStore11ms_pTxdPoolE"));
+    g_rw.modelInfoPtrs = static_cast<void**>(dlsym(gtasaHandle, "_ZN10CModelInfo16ms_modelInfoPtrsE"));
+    g_rw.streamingInfo = static_cast<const uint8_t*>(dlsym(gtasaHandle, "_ZN10CStreaming16ms_aInfoForModelE"));
     g_rw.forEachTexture = reinterpret_cast<RwTexDictForAllFn>(
         dlsym(gtasaHandle, "_Z29RwTexDictionaryForAllTexturesPK15RwTexDictionaryPFP9RwTextureS3_PvES4_"));
     g_rw.clumpForAllAtomics = reinterpret_cast<RpClumpForAllAtomicsFn>(

@@ -3132,7 +3132,10 @@ static void WatchLocalVehicle() {
         }
     }
     HostedCar sample;
-    const bool sampled = current != kNoVehicle && model >= 400 && model <= 611 && SampleHostedCar(vehicle, sample);
+    const bool validVehicleModel =
+        (model >= 400 && model <= 611) ||
+        (model > 611 && Script::IsCustomVehicleModel(static_cast<uint32_t>(model)));
+    const bool sampled = current != kNoVehicle && validVehicleModel && SampleHostedCar(vehicle, sample);
     bool pressed = false;
     const bool driveby = sampled && g_localWeapon.gangDriveby;
     const bool held = SampleDrivebyButton(driveby ? g_sampledLocalPed : nullptr, pressed);
