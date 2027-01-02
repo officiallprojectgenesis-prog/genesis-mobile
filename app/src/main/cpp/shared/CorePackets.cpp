@@ -1527,22 +1527,6 @@ bool HandleReturnSync(const uint8_t* body, size_t length, size_t bits) {
         std::lock_guard<std::mutex> lock(g_extraStateMutex);
         g_lastReturnSync = ReturnSyncRecord{true, inVehicle, x, y, z, rx, ry, rz};
     }
-
-    const uint32_t localId = ServerWorld::LocalPlayer();
-    if (localId != 0 && localId != 0xFFFFFFFFu) {
-        uint32_t vehId = 0;
-        uint8_t seat = 0;
-        if (inVehicle && RemoteVehicle::FindOccupant(localId, vehId, seat) && vehId != 0) {
-            const float pos[3] = {x, y, z};
-            const float rot[3] = {rx, ry, rz};
-            ServerWorld::NoteVehiclePose(vehId, true, pos, true, rot, false, 0.f);
-            Game::RpcSetVehiclePosition(vehId, x, y, z);
-            Game::RpcSetVehicleRotation(vehId, rx, ry, rz);
-        } else if (!inVehicle) {
-            ServerWorld::NoteElementPosition(localId, x, y, z);
-            Game::RpcSetPosition(localId, x, y, z);
-        }
-    }
     return true;
 }
 

@@ -626,6 +626,7 @@ void* GeomMaterialWalkCb(void* material, void* user) {
             return material;
         }
         if (ctx->entityType != WorldShaders::kVehicle && ctx->vehicleId == 0) {
+            if (IsOwnedRwTexture(curTex)) return material;
             WorldShaderRuntime::RecordVisibleTexture(texName);
             const uint32_t shaderId = PickBestTextureShader(texName, 0, ctx->entityType, false);
             if (shaderId == 0) return material;
@@ -644,6 +645,12 @@ void* GeomMaterialWalkCb(void* material, void* user) {
             return material;
         }
         it = g_materialOrigTex.emplace(material, OrigMaterialInfo{curTex, std::move(texName)}).first;
+    }
+
+    // Fast path for resident world models whose material is already overridden and shader revision hasn't changed.
+    if (ctx->entityType != WorldShaders::kVehicle && ctx->vehicleId == 0 &&
+        g_fastWorldScanPassesRemaining == 0 && IsOwnedRwTexture(curTex)) {
+        return material;
     }
 
     void* const origTex = it->second.origTex;
@@ -854,7 +861,7 @@ void TickWorldShaderReplacements() {
 
     const bool intervalElapsed =
         g_lastScanTime.time_since_epoch().count() == 0 ||
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 500;
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_lastScanTime).count() >= 250;
     if (!revChanged && !intervalElapsed) return;
 
     g_lastMatchRevision = rev;
@@ -864,9 +871,9 @@ void TickWorldShaderReplacements() {
     DxShader::RefreshDynamicWorldTextures();
     // Update our own RwTextureCreate-backed textures when a shader receives or updates its image.
     RefreshOwnedRwTextureRasters();
-    // Background slice for resident world models whose textures were loaded prior to shader registration.
+    // Sweep resident world models so newly streamed roads/buildings turn snowy within 250ms.
     if (g_fastWorldScanPassesRemaining == 0) {
-        ScanResidentWorldModels(3500);
+        ScanResidentWorldModels(19700);
     }
 
     if (!g_loggedScannerActive) {

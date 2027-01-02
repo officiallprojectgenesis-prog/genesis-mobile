@@ -243,7 +243,7 @@ int IsLineOfSightClear(lua_State* L) {
     const bool isVerticalSky =
         std::fabs(ex - sx) < 0.1f && std::fabs(ey - sy) < 0.1f && (ez - sz) > 8.0f;
     const float invCell = isVerticalSky ? 0.5f : 2.0f;  // 2.0m for vertical sky checks, 0.5m otherwise
-    const auto ttl = isVerticalSky ? std::chrono::milliseconds(1500)
+    const auto ttl = isVerticalSky ? std::chrono::milliseconds(2500)
                                    : std::chrono::milliseconds(200);
     const int32_t qsx = static_cast<int32_t>(std::floor(sx * invCell));
     const int32_t qsy = static_cast<int32_t>(std::floor(sy * invCell));
@@ -273,8 +273,8 @@ int IsLineOfSightClear(lua_State* L) {
         g_losWindowCalls = 0;
         g_losWindowUs = 0;
     }
-    const int callCap = isVerticalSky ? 6 : 2;
-    const long long usCap = isVerticalSky ? 4000 : 2000;
+    const int callCap = isVerticalSky ? 1 : 2;
+    const long long usCap = 2000;
     if (g_losWindowCalls >= callCap || g_losWindowUs >= usCap) {
         ++g_losSuppressed;
         if (g_losLastDiag.time_since_epoch().count() == 0 ||
